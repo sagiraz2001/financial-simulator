@@ -7,7 +7,7 @@ import { simulateInvestment } from './utils/investmentEngine';
 import { simulateComparison } from './utils/comparisonEngine';
 import { exportSimulationToExcel } from './utils/exportExcel';
 import { exportReportToPdf } from './utils/exportPdf';
-import { formatILS } from './utils/formatters';
+import { deflateToToday, formatILS } from './utils/formatters';
 import { Header } from './components/Header';
 import { RealEstateTab } from './components/RealEstateTab';
 import { InvestmentTab } from './components/InvestmentTab';
@@ -48,21 +48,25 @@ export const App: React.FC = () => {
   };
 
   const reSummary = useMemo(() => simulateRealEstate(state.realEstate), [state.realEstate]);
-  const invSummary = useMemo(() => simulateInvestment(state.investment), [state.investment]);
+  const invInputsSynced = useMemo(
+    () => ({ ...state.investment, showRealValues: state.showRealValues }),
+    [state.investment, state.showRealValues]
+  );
+  const invSummary = useMemo(() => simulateInvestment(invInputsSynced), [invInputsSynced]);
   const holdSummary = useMemo(
-    () => simulateHoldVsSell(state.realEstate, reSummary, state.investment),
-    [state.realEstate, reSummary, state.investment]
+    () => simulateHoldVsSell(state.realEstate, reSummary, invInputsSynced),
+    [state.realEstate, reSummary, invInputsSynced]
   );
   const comparison = useMemo(
     () =>
       simulateComparison(
         state.realEstate,
         reSummary,
-        state.investment,
+        invInputsSynced,
         invSummary,
         state.comparisonMode
       ),
-    [state.realEstate, reSummary, state.investment, invSummary, state.comparisonMode]
+    [state.realEstate, reSummary, invInputsSynced, invSummary, state.comparisonMode]
   );
 
   const handleExportExcel = async () => {
@@ -103,29 +107,34 @@ export const App: React.FC = () => {
     chartsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const reNetForMobile = deflateToToday(
+    reSummary.netProfit,
+    reSummary.totalYears,
+    state.investment.annualInflation,
+    state.showRealValues
+  );
+
   const mobileBarProps =
     activeTab === 'realEstate'
       ? {
-          primaryLabel: 'רווח נקי צפוי',
-          primaryValue: formatILS(reSummary.netProfit, true),
-          primaryPositive: reSummary.netProfit >= 0,
+          primaryLabel: state.showRealValues ? 'רווח נקי (ריאלי)' : 'רווח נקי צפוי',
+          primaryValue: formatILS(reNetForMobile, true),
+          primaryPositive: reNetForMobile >= 0,
           secondaryLabel: 'החזר חודשי מלא',
           secondaryValue: formatILS(reSummary.fullMonthlyMortgagePayment),
         }
       : activeTab === 'investment'
         ? {
-            primaryLabel: 'שווי תיק נטו',
+            primaryLabel: state.showRealValues ? 'שווי נטו (ריאלי)' : 'שווי תיק נטו',
             primaryValue: formatILS(
-              state.investment.showRealValues
+              state.showRealValues
                 ? invSummary.netFinalBalanceReal
                 : invSummary.netFinalBalanceNominal
             ),
             primaryPositive: true,
             secondaryLabel: 'רווח ריבית דריבית',
             secondaryValue: formatILS(
-              state.investment.showRealValues
-                ? invSummary.netProfitReal
-                : invSummary.netProfitNominal,
+              state.showRealValues ? invSummary.netProfitReal : invSummary.netProfitNominal,
               true
             ),
           }
@@ -136,6 +145,15 @@ export const App: React.FC = () => {
       <Header
         activeTab={activeTab}
         onTabChange={setActiveTab}
+        showRealValues={state.showRealValues}
+        onToggleRealValues={(showRealValues) =>
+          setState((prev) => ({
+            ...prev,
+            showRealValues,
+            investment: { ...prev.investment, showRealValues },
+          }))
+        }
+        annualInflation={state.investment.annualInflation}
         scenarios={scenarios}
         activeScenarioName={activeScenarioName}
         onSaveScenario={(name) => {
@@ -167,7 +185,8 @@ export const App: React.FC = () => {
             inputs={state.realEstate}
             summary={reSummary}
             holdSummary={holdSummary}
-            invInputs={state.investment}
+            invInputs={invInputsSynced}
+            showRealValues={state.showRealValues}
             onChange={(realEstate) => setState((prev) => ({ ...prev, realEstate }))}
             chartsSectionRef={chartsSectionRef}
           />
@@ -175,8 +194,9 @@ export const App: React.FC = () => {
 
         {activeTab === 'investment' && (
           <InvestmentTab
-            inputs={state.investment}
+            inputs={invInputsSynced}
             summary={invSummary}
+            showRealValues={state.showRealValues}
             onChange={(investment) => setState((prev) => ({ ...prev, investment }))}
             chartsSectionRef={chartsSectionRef}
           />
@@ -189,7 +209,9 @@ export const App: React.FC = () => {
               setState((prev) => ({ ...prev, comparisonMode }))
             }
             comparison={comparison}
-            realEstateTotalYears={reSummary.totalYears}
+            reSummary={reSummary}
+            showRealValues={state.showRealValues}
+            annualInflation={state.investment.annualInflation}
             investmentHorizonYears={state.investment.horizonYears}
             onSyncInvestmentHorizon={(years) => {
               setState((prev) => ({

@@ -24,14 +24,19 @@ import {
 } from 'lucide-react';
 import {
   ContractMilestone,
+  GapFundingMode,
   GraceMode,
   HoldVsSellSummary,
   InvestmentInputs,
   RealEstateInputs,
   RealEstateSummary,
-  ScheduleMode,
 } from '../types/simulator';
-import { formatCompactILS, formatILS, formatPercent } from '../utils/formatters';
+import {
+  deflateToToday,
+  formatCompactILS,
+  formatILS,
+  formatPercent,
+} from '../utils/formatters';
 import { SliderInput } from './SliderInput';
 import { MonthYearInput } from './MonthYearInput';
 import { AccordionSection } from './AccordionSection';
@@ -44,6 +49,7 @@ interface RealEstateTabProps {
   summary: RealEstateSummary;
   holdSummary: HoldVsSellSummary;
   invInputs: InvestmentInputs;
+  showRealValues: boolean;
   onChange: (updated: RealEstateInputs) => void;
   chartsSectionRef?: React.RefObject<HTMLDivElement | null>;
 }
@@ -55,18 +61,19 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
   summary,
   holdSummary,
   invInputs,
+  showRealValues,
   onChange,
   chartsSectionRef,
 }) => {
   const [chartView, setChartView] = useState<ReChartView>('cashflow');
   const [expensesExpanded, setExpensesExpanded] = useState(false);
-  const [ancillaryExpanded, setAncillaryExpanded] = useState(false);
   const [milestonesEditOpen, setMilestonesEditOpen] = useState(false);
   const [customCushionMode, setCustomCushionMode] = useState(
     inputs.cashCushion !== 0 && inputs.cashCushion !== 30_000 && inputs.cashCushion !== 40_000
   );
 
-  const isContractMode = inputs.scheduleMode !== 'even';
+  const defl = (val: number, years = summary.totalYears) =>
+    deflateToToday(val, years, invInputs.annualInflation, showRealValues);
 
   const update = <K extends keyof RealEstateInputs>(key: K, val: RealEstateInputs[K]) => {
     const next = { ...inputs, [key]: val };
@@ -202,15 +209,18 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
         ? `מועד מכירה חוקי: ${summary.exitDateLabel} (5 שנים מטופס 4)`
         : `מועד מכירה ידני: ${summary.exitDateLabel}`;
 
-  const cashFlowData = summary.rows.map((r) => ({
-    month: r.month,
-    dateLabel: r.dateLabel,
-    dateFullLabel: r.dateFullLabel,
-    phase: r.phase === 'construction' ? 'בנייה' : 'השכרה',
-    disposable: Math.round(r.disposableCashFlow),
-    mortgage: Math.round(r.mortgagePayment + r.insurancePaid),
-    rent: Math.round(r.effectiveRent),
-  }));
+  const cashFlowData = summary.rows.map((r) => {
+    const yrs = r.month / 12;
+    return {
+      month: r.month,
+      dateLabel: r.dateLabel,
+      dateFullLabel: r.dateFullLabel,
+      phase: r.phase === 'construction' ? 'בנייה' : 'השכרה',
+      disposable: Math.round(defl(r.disposableCashFlow, yrs)),
+      mortgage: Math.round(defl(r.mortgagePayment + r.insurancePaid + r.gapLoanPayment, yrs)),
+      rent: Math.round(defl(r.effectiveRent, yrs)),
+    };
+  });
 
   const firstMajorTrancheTick = summary.firstMajorTrancheDateLabel
     ? cashFlowData.find((d) => d.dateLabel === summary.firstMajorTrancheDateLabel)?.dateLabel
@@ -226,17 +236,25 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
   const exitDateTick = summary.rows[summary.rows.length - 1]?.dateLabel;
 
   const cashFlowTakeaway =
-    summary.minDisposableCashFlow >= 0
+    summary.negativeCashFlowMonthsCount === 0
       ? `התזרים החודשי נשאר חיובי לכל אורך הבנייה וההשכרה (שפל של ${formatILS(summary.minDisposableCashFlow, true)} ב-${summary.minDisposableDateLabel}).`
-      : `קיים לחץ תזרימי חודשי — השפל עומד על ${formatILS(summary.minDisposableCashFlow, true)} ב-${summary.minDisposableDateLabel}.`;
+      : `אזהרה: ${summary.negativeCashFlowMonthsCount} חודשים בתזרים שלילי (שיא גירעון ${formatILS(summary.minDisposableCashFlow, true)} ב-${summary.minDisposableDateLabel}).`;
 
   const breakdownData = [
-    { name: 'מכירה', value: Math.round(summary.expectedSalePrice), color: '#4F46E5' },
-    { name: 'יתרת הלוואה', value: -Math.round(summary.remainingBalanceAtExit), color: '#64748B' },
+    { name: 'מכירה', value: Math.round(defl(summary.expectedSalePrice)), color: '#4F46E5' },
+    {
+      name: 'סילוק הלוואות',
+      value: -Math.round(defl(summary.remainingBalanceAtExit + summary.remainingGapDebtAtExit)),
+      color: '#64748B',
+    },
     { name: 'הון עצמי', value: -Math.round(summary.effectiveInitialEquity), color: '#94A3B8' },
     {
-      name: 'בנייה',
-      value: -Math.round(summary.totalConstructionMortgagePaid + summary.totalConstructionInsurance),
+      name: 'בנייה וגישור',
+      value: -Math.round(
+        summary.totalConstructionMortgagePaid +
+          summary.totalConstructionInsurance +
+          summary.totalGapLoanPaymentsMade
+      ),
       color: '#F59E0B',
     },
     {
@@ -245,15 +263,15 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
       color: summary.totalRentalNetGap >= 0 ? '#10B981' : '#FB7185',
     },
     {
-      name: 'נלוות ומס',
+      name: 'נלוות ומכירה',
       value: -Math.round(
-        summary.effectiveAncillaryCosts + inputs.sellingCosts + summary.capitalGainsTax
+        summary.laterAncillaryCosts + inputs.sellingCosts + summary.capitalGainsTax
       ),
       color: '#F43F5E',
     },
     {
       name: 'רווח נקי',
-      value: Math.round(summary.netProfit),
+      value: Math.round(defl(summary.netProfit)),
       color: summary.netProfit >= 0 ? '#059669' : '#E11D48',
     },
   ];
@@ -272,21 +290,21 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
   ];
 
   const belowBreakEven = summary.expectedSalePrice < summary.breakEvenSalePrice;
+  const displayNetProfit = defl(summary.netProfit);
+  const displayCashFromSale = defl(summary.cashFromSale);
+  const displayBreakEven = defl(summary.breakEvenSalePrice);
 
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* RIGHT COLUMN: Progressive Disclosure Controls (40%) */}
+        {/* RIGHT COLUMN: Streamlined Controls (40%) */}
         <div className="lg:col-span-5 space-y-4">
-          {/* Core Controls Card */}
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
               <div>
                 <h2 className="text-base font-bold text-slate-900">נתוני העסקה העיקריים</h2>
                 <p className="text-xs text-slate-500">
-                  {isContractMode
-                    ? `לוח תשלומים חוזי • מסירה ${summary.handoverDateDisplay}`
-                    : 'לוח פעימות שוות'}
+                  לוח תשלומים חוזי (8 פעימות) • מסירה {summary.handoverDateDisplay}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1">
@@ -350,30 +368,101 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               tooltip="שווי דירה דומה בשוק החופשי כיום."
             />
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <SliderInput
-                label="הון עצמי"
+                label="הון עצמי זמין"
                 value={inputs.initialEquity}
                 onChange={(v) => update('initialEquity', v)}
                 min={100_000}
                 max={2_000_000}
                 step={10_000}
                 unit="₪"
-                badge={`משכנתא: ${formatILS(summary.effectiveMortgageAmount)} • מימון שוק ${formatPercent(summary.ltvMarket)}`}
+                badge={`משכנתא: ${formatILS(summary.totalMortgageDrawn)} • מימון שוק ${formatPercent(summary.ltvMarket)}`}
                 badgeVariant={summary.ltvMarketWarning ? 'amber' : 'slate'}
-                tooltip="הון עצמי משולם ראשון לפי סדר הפעימות בחוזה."
+                tooltip="ההון העצמי שברשותך ביום החתימה."
               />
 
-              {/* Smart Upfront 20% Equity Gap Alert */}
-              {isContractMode && summary.upfrontEquityGap > 0 && (
-                <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed tabular-nums">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
-                  <span>
-                    שים לב: שני התשלומים הראשונים בחוזה (תוך 45 יום) הם 20% (
-                    <strong>{formatILS(summary.upfront20PercentRequired)}</strong>). חסרים{' '}
-                    <strong>{formatILS(summary.upfrontEquityGap)}</strong> בהון העצמי — יש להשלים
-                    ממקור נזיל/משפחה או למשוך חלק מהמשכנתא כבר בתשלום השני.
-                  </span>
+              {/* Upgrade C: Conditional 45-Day Upfront Cash Gap Card (Rendered ONLY when gap > 0) */}
+              {summary.upfrontEquityGap > 0 && (
+                <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 space-y-3 text-xs tabular-nums">
+                  <div className="flex items-start gap-2 text-amber-900">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    <div>
+                      <div className="font-bold">
+                        גישור פער מזומן (45 ימים ראשונים): {formatILS(summary.upfrontEquityGap)}
+                      </div>
+                      <div className="text-[11px] text-amber-800 mt-0.5">
+                        נדרש ב-45 יום: {formatILS(summary.first45DaysContractDue)} (20% חוזה) +{' '}
+                        {formatILS(summary.signingDayFees)} עלויות חתימה ={' '}
+                        <strong>{formatILS(summary.total45DayCashNeeded)}</strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'family', label: 'עזרה משפחתית (0% — במכירה)' },
+                        { id: 'loan', label: 'הלוואה משלימה (בנק / השתלמות)' },
+                      ] as { id: GapFundingMode; label: string }[]
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => update('gapFundingMode', opt.id)}
+                        className={`py-2 px-2 text-[11px] font-semibold rounded-lg border transition-all ${
+                          inputs.gapFundingMode === opt.id
+                            ? 'bg-white text-indigo-700 border-indigo-400 shadow-2xs'
+                            : 'bg-amber-50/40 text-amber-900 border-amber-200 hover:bg-white/70'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {inputs.gapFundingMode === 'loan' && (
+                    <div className="grid grid-cols-2 gap-2.5 pt-1 bg-white/80 p-2.5 rounded-lg border border-amber-200/70">
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold text-slate-700 block">
+                          ריבית שנתית (%)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={12}
+                          step={0.25}
+                          value={inputs.gapLoanInterestRate}
+                          onChange={(e) =>
+                            update('gapLoanInterestRate', Math.max(0, Number(e.target.value) || 0))
+                          }
+                          className="w-full text-xs font-bold px-2 py-1 border border-slate-200 rounded-lg bg-white text-left"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold text-slate-700 block">
+                          תקופה (שנים)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10}
+                          step={1}
+                          value={inputs.gapLoanTermYears}
+                          onChange={(e) =>
+                            update(
+                              'gapLoanTermYears',
+                              Math.min(10, Math.max(1, Number(e.target.value) || 1))
+                            )
+                          }
+                          className="w-full text-xs font-bold px-2 py-1 border border-slate-200 rounded-lg bg-white text-left"
+                        />
+                      </div>
+                      <div className="col-span-2 text-[11px] text-indigo-800 font-semibold">
+                        החזר משלים: {formatILS(summary.gapLoanMonthlyPayment)}/חודש (משוקלל ב-DTI ובתזרים)
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -389,17 +478,16 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               tooltip="הריבית הממוצעת המשוקללת של מסלולי המשכנתא."
             />
 
-            {/* Grace Mode Segmented Pill */}
+            {/* Simplified 2-Option Grace Mode Selector (Partial Grace vs No Grace) */}
             <div className="space-y-1.5">
               <label className="text-[13px] sm:text-sm font-medium text-slate-700 block">
                 מסלול גרייס בזמן הבנייה
               </label>
-              <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl">
+              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
                 {(
                   [
-                    { id: 'none', label: 'ללא גרייס' },
-                    { id: 'partial', label: 'גרייס חלקי' },
-                    { id: 'full', label: 'גרייס מלא' },
+                    { id: 'partial', label: 'גרייס חלקי (ריבית בלבד)' },
+                    { id: 'none', label: 'ללא גרייס (שפיצר מלא)' },
                   ] as { id: GraceMode; label: string }[]
                 ).map((g) => (
                   <button
@@ -407,7 +495,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     type="button"
                     onClick={() => update('graceMode', g.id)}
                     className={`py-2 px-2 text-xs font-semibold rounded-lg transition-all ${
-                      inputs.graceMode === g.id
+                      (inputs.graceMode === 'full' ? 'partial' : inputs.graceMode) === g.id
                         ? 'bg-white text-indigo-700 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
@@ -513,180 +601,101 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               step={0.25}
               unit="%"
               allowNegative
-              badge={`מחיר מכירה צפוי: ${formatILS(summary.expectedSalePrice)}`}
+              badge={`מחיר מכירה צפוי: ${formatILS(defl(summary.expectedSalePrice))}`}
               badgeVariant="indigo"
             />
           </div>
 
-          {/* Accordion 2 (CLOSED by default): Contract Payment Schedule, Dates & 5/7 Rule */}
+          {/* Accordion 2 (CLOSED by default): Contractual Dates, 5/7 Rule & Rental */}
           <AccordionSection
-            title="לוח תשלומים חוזי, תאריכים וכלל 5/7 שנים"
-            subtitle="חתימה, מסירה, 8 פעימות חוזה, השכרה ומועד מכירה חוקי"
+            title="תאריכי חוזה, השכרה וכלל 5/7 שנים"
+            subtitle="חתימה, מסירה, עריכת פעימות, שכירות ואפקט אכלוס"
             icon={<CalendarClock className="w-4 h-4" />}
             defaultOpen={false}
             summaryPill={`מסירה ${summary.handoverDateDisplay} • מכירה ${summary.exitDateLabel}`}
           >
-            {/* Schedule Mode Toggle */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700 block">
-                מצב לוח תשלומים לקבלן
-              </label>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
-                {(
-                  [
-                    { id: 'contract', label: 'לוח תשלומים חוזי מדויק' },
-                    { id: 'even', label: 'פעימות שוות (מותאם אישית)' },
-                  ] as { id: ScheduleMode; label: string }[]
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => update('scheduleMode', m.id)}
-                    className={`py-1.5 px-2 text-xs font-semibold rounded-lg transition-all ${
-                      inputs.scheduleMode === m.id
-                        ? 'bg-white text-indigo-700 shadow-xs'
-                        : 'text-slate-600'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-700 block">
+                  תאריך חתימת חוזה
+                </label>
+                <input
+                  type="date"
+                  value={inputs.contractSigningDate}
+                  onChange={(e) => update('contractSigningDate', e.target.value)}
+                  className="w-full text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-700 block">
+                  מועד מסירת חזקה חוזי
+                </label>
+                <input
+                  type="date"
+                  value={inputs.handoverDate}
+                  onChange={(e) => update('handoverDate', e.target.value)}
+                  className="w-full text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
+                />
               </div>
             </div>
 
-            {isContractMode ? (
-              <div className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium text-slate-700 block">
-                      תאריך חתימת חוזה
-                    </label>
-                    <input
-                      type="date"
-                      value={inputs.contractSigningDate}
-                      onChange={(e) => update('contractSigningDate', e.target.value)}
-                      className="w-full text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium text-slate-700 block">
-                      מועד מסירת חזקה חוזי
-                    </label>
-                    <input
-                      type="date"
-                      value={inputs.handoverDate}
-                      onChange={(e) => update('handoverDate', e.target.value)}
-                      className="w-full text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
-                    />
-                  </div>
-                </div>
+            {/* Editable 8-Milestone Drawer */}
+            <div className="rounded-xl border border-slate-200 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setMilestonesEditOpen((o) => !o)}
+                className="w-full flex items-center justify-between px-3 py-2.5 bg-slate-50/70 hover:bg-slate-100/70 text-xs font-bold text-slate-800 transition-colors"
+              >
+                <span>עריכת 8 פעימות החוזה (סה&quot;כ {totalMilestonePct}%)</span>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 transition-transform ${
+                    milestonesEditOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
 
-                {/* Collapsible Editable 8-Milestone Drawer */}
-                <div className="rounded-xl border border-slate-200 overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => setMilestonesEditOpen((o) => !o)}
-                    className="w-full flex items-center justify-between px-3 py-2.5 bg-slate-50/70 hover:bg-slate-100/70 text-xs font-bold text-slate-800 transition-colors"
-                  >
-                    <span>
-                      עריכת 8 פעימות החוזה (סה&quot;כ {totalMilestonePct}%)
-                    </span>
-                    <ChevronDown
-                      className={`w-4 h-4 text-slate-400 transition-transform ${
-                        milestonesEditOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {milestonesEditOpen && (
-                    <div className="p-3 border-t border-slate-200/70 bg-white space-y-2">
-                      {inputs.contractMilestones.map((ms) => (
-                        <div
-                          key={ms.id}
-                          className="grid grid-cols-12 gap-1.5 items-center text-[11px]"
-                        >
-                          <span className="col-span-2 font-bold text-slate-700 tabular-nums">
-                            {ms.clause}
-                          </span>
-                          <input
-                            type="date"
-                            value={ms.dateISO}
-                            onChange={(e) => updateMilestone(ms.id, { dateISO: e.target.value })}
-                            className="col-span-6 border border-slate-200 rounded-lg px-1.5 py-1 text-[11px] tabular-nums"
-                          />
-                          <div className="col-span-4 flex items-center gap-1">
-                            <input
-                              type="number"
-                              min={0}
-                              max={100}
-                              step={1}
-                              value={ms.percentage}
-                              onChange={(e) =>
-                                updateMilestone(ms.id, {
-                                  percentage: Math.max(0, Number(e.target.value) || 0),
-                                })
-                              }
-                              className="w-full border border-slate-200 rounded-lg px-1.5 py-1 text-[11px] text-left tabular-nums"
-                            />
-                            <span className="text-slate-400">%</span>
-                          </div>
-                        </div>
-                      ))}
-                      {totalMilestonePct !== 100 && (
-                        <p className="text-[11px] text-rose-600 font-semibold">
-                          שים לב: סכום האחוזים הוא {totalMilestonePct}% (מומלץ 100%).
-                        </p>
-                      )}
+              {milestonesEditOpen && (
+                <div className="p-3 border-t border-slate-200/70 bg-white space-y-2">
+                  {inputs.contractMilestones.map((ms) => (
+                    <div
+                      key={ms.id}
+                      className="grid grid-cols-12 gap-1.5 items-center text-[11px]"
+                    >
+                      <span className="col-span-2 font-bold text-slate-700 tabular-nums">
+                        {ms.clause}
+                      </span>
+                      <input
+                        type="date"
+                        value={ms.dateISO}
+                        onChange={(e) => updateMilestone(ms.id, { dateISO: e.target.value })}
+                        className="col-span-6 border border-slate-200 rounded-lg px-1.5 py-1 text-[11px] tabular-nums"
+                      />
+                      <div className="col-span-4 flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={1}
+                          value={ms.percentage}
+                          onChange={(e) =>
+                            updateMilestone(ms.id, {
+                              percentage: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-full border border-slate-200 rounded-lg px-1.5 py-1 text-[11px] text-left tabular-nums"
+                        />
+                        <span className="text-slate-400">%</span>
+                      </div>
                     </div>
+                  ))}
+                  {totalMilestonePct !== 100 && (
+                    <p className="text-[11px] text-rose-600 font-semibold">
+                      שים לב: סכום האחוזים הוא {totalMilestonePct}% (מומלץ 100%).
+                    </p>
                   )}
                 </div>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <MonthYearInput
-                  label="תאריך משיכה ראשונה מהמשכנתא"
-                  value={inputs.firstDrawdownDate}
-                  onChange={(ym) => update('firstDrawdownDate', ym)}
-                />
-                <SliderInput
-                  label="משך הבנייה עד קבלת מפתח"
-                  value={inputs.constructionMonths}
-                  onChange={(v) => update('constructionMonths', Math.max(0, Math.round(v)))}
-                  min={0}
-                  max={60}
-                  step={1}
-                  unit="חודשים"
-                />
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-700">משיכה מדורגת (קבלן)</span>
-                  <button
-                    type="button"
-                    onClick={() => update('gradualDrawdown', !inputs.gradualDrawdown)}
-                    className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                      inputs.gradualDrawdown ? 'bg-indigo-600' : 'bg-slate-300'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                        inputs.gradualDrawdown ? '-translate-x-4.5' : '-translate-x-1'
-                      }`}
-                    />
-                  </button>
-                </div>
-                {inputs.gradualDrawdown && inputs.constructionMonths > 0 && (
-                  <SliderInput
-                    label="מספר פעימות משיכה"
-                    value={inputs.numTranches}
-                    onChange={(v) => update('numTranches', Math.max(1, Math.round(v)))}
-                    min={1}
-                    max={12}
-                    step={1}
-                    unit="פעימות"
-                    compact
-                  />
-                )}
-              </div>
-            )}
+              )}
+            </div>
 
             <MonthYearInput
               label="תאריך זכייה בהגרלה"
@@ -694,7 +703,6 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               onChange={(ym) => update('lotteryDate', ym)}
             />
 
-            {/* Auto 5/7 Legal Sale Rule Toggle */}
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -766,7 +774,6 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               unit="%"
             />
 
-            {/* Part 3: Ma'arava Handover Softness Toggle */}
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -812,13 +819,12 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
             </div>
           </AccordionSection>
 
-          {/* Accordion 3 (CLOSED by default): Household Income, Bank DTI & Expenses */}
+          {/* Accordion 3 (CLOSED by default): Household Income, DTI & Collapsed Itemized Expenses */}
           <AccordionSection
-            title="הכנסות, הוצאות משק בית ו-DTI"
-            subtitle="תזרים שוטף מול הכנסה מוכרת לבנק (עצמאי/שכיר)"
+            title={`הוצאות משק בית: ${formatILS(summary.totalMonthlyHouseholdExpenses)}/חודש — לחץ לעריכת פירוט`}
+            subtitle={`הכנסה בפועל ${formatILS(inputs.netIncome)} | מוכרת לבנק ${formatILS(summary.effectiveBankIncome)}`}
             icon={<Wallet className="w-4 h-4" />}
             defaultOpen={false}
-            summaryPill={`הוצאות: ${formatILS(summary.totalMonthlyHouseholdExpenses)}/ח׳`}
           >
             <SliderInput
               label="הכנסה חודשית משותפת נטו (לתזרים)"
@@ -870,29 +876,6 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               )}
             </div>
 
-            <SliderInput
-              label="צפי לעליית שכר עתידית (אופציונלי)"
-              value={inputs.futureIncomeRaise}
-              onChange={(v) => update('futureIncomeRaise', v)}
-              min={0}
-              max={15_000}
-              step={500}
-              unit="₪"
-            />
-
-            {inputs.futureIncomeRaise > 0 && (
-              <SliderInput
-                label="החל מחודש"
-                value={inputs.futureIncomeRaiseMonth}
-                onChange={(v) => update('futureIncomeRaiseMonth', Math.max(1, Math.round(v)))}
-                min={1}
-                max={72}
-                step={1}
-                unit="חודש"
-                compact
-              />
-            )}
-
             <div className="rounded-xl border border-slate-200 overflow-hidden">
               <button
                 type="button"
@@ -901,7 +884,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               >
                 <div>
                   <div className="text-xs font-bold text-slate-800">
-                    הוצאות משק בית מפורטות ({formatILS(summary.totalMonthlyHouseholdExpenses)}/חודש)
+                    פירוט 10 סעיפי הוצאות ({formatILS(summary.totalMonthlyHouseholdExpenses)}/חודש)
                   </div>
                   <div className="text-[11px] text-slate-500 tabular-nums">
                     {formatILS(summary.declaredExpensesTotal)} מוצהרות +{' '}
@@ -996,154 +979,97 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
             />
           </AccordionSection>
 
-          {/* Accordion 4 (CLOSED by default): Madad, Ancillary Costs & Advanced */}
+          {/* Accordion 4 (CLOSED by default): Madad, Ancillary, Signing Fees & Selling Costs */}
           <AccordionSection
-            title="עלויות נלוות, מדד תשומות ומס שבח"
-            subtitle="מדד תשומות אוטומטי לפי החוזה, עו&quot;ד, מזגנים ופטור מס שבח"
+            title="עלויות נלוות, מדד תשומות ועלויות מכירה"
+            subtitle="מדד חוזי, עלויות חתימה, תיווך ומס שבח"
             icon={<SlidersHorizontal className="w-4 h-4" />}
             defaultOpen={false}
-            summaryPill={`נלוות ${formatCompactILS(summary.effectiveAncillaryCosts)} (מדד ${formatCompactILS(summary.totalAutoMadad)})`}
+            summaryPill={`נלוות ${formatCompactILS(summary.effectiveAncillaryCosts)} • מכירה ${formatCompactILS(inputs.sellingCosts)}`}
           >
-            {/* Contractual Madad Auto Calculator */}
-            {isContractMode && (
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-bold text-slate-800">
-                      חשב מדד תשומות אוטומטית לפי לוח התשלומים בחוזה
-                    </div>
-                    <div className="text-[11px] text-indigo-700 font-medium tabular-nums mt-0.5">
-                      מדד משוער: {formatILS(summary.totalAutoMadad)} (0% ל-2.2.1/2.2.2 • 50% ל-2.2.3–2.2.8)
-                    </div>
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-slate-800">
+                    חשב מדד תשומות אוטומטית לפי לוח התשלומים בחוזה
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => update('autoCalculateMadad', !inputs.autoCalculateMadad)}
-                    className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 ${
-                      inputs.autoCalculateMadad ? 'bg-indigo-600' : 'bg-slate-300'
+                  <div className="text-[11px] text-indigo-700 font-medium tabular-nums mt-0.5">
+                    מדד משוער: {formatILS(summary.totalAutoMadad)} (0% ל-2.2.1/2.2.2 • 50% ל-2.2.3–2.2.8)
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => update('autoCalculateMadad', !inputs.autoCalculateMadad)}
+                  className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 ${
+                    inputs.autoCalculateMadad ? 'bg-indigo-600' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                      inputs.autoCalculateMadad ? '-translate-x-4.5' : '-translate-x-1'
                     }`}
-                  >
-                    <span
-                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                        inputs.autoCalculateMadad ? '-translate-x-4.5' : '-translate-x-1'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {inputs.autoCalculateMadad && (
-                  <SliderInput
-                    label="קצב עליית מדד תשומות הבנייה שנתי משוער"
-                    value={inputs.annualMadadRate}
-                    onChange={(v) => update('annualMadadRate', v)}
-                    min={0}
-                    max={6}
-                    step={0.25}
-                    unit="%"
-                    compact
                   />
-                )}
+                </button>
               </div>
-            )}
 
-            {/* Ancillary Costs */}
-            <div className="space-y-2">
-              {isContractMode && inputs.autoCalculateMadad ? (
-                <div className="space-y-2.5">
-                  <div className="text-xs font-bold text-slate-700 flex justify-between">
-                    <span>סה&quot;כ עלויות נלוות (מדד + עו&quot;ד + אבזור)</span>
-                    <span className="tabular-nums text-indigo-700">
-                      {formatILS(summary.effectiveAncillaryCosts)}
-                    </span>
-                  </div>
-                  <SliderInput
-                    label='עו"ד, יועץ משכנתא ושמאות'
-                    value={inputs.ancillaryBreakdown.legalAdvisorCost}
-                    onChange={(v) => updateAncillaryPart('legalAdvisorCost', v)}
-                    min={0}
-                    max={100_000}
-                    step={1_000}
-                    unit="₪"
-                    compact
-                  />
-                  <SliderInput
-                    label="מזגנים ואבזור להשכרה"
-                    value={inputs.ancillaryBreakdown.acEquipmentCost}
-                    onChange={(v) => updateAncillaryPart('acEquipmentCost', v)}
-                    min={0}
-                    max={100_000}
-                    step={1_000}
-                    unit="₪"
-                    compact
-                  />
-                </div>
-              ) : (
-                <>
-                  <SliderInput
-                    label="עלויות נלוות כוללות (מדד, עו&quot;ד, מזגנים)"
-                    value={summary.effectiveAncillaryCosts}
-                    onChange={(v) =>
-                      onChange({
-                        ...inputs,
-                        autoCalculateMadad: false,
-                        useAncillaryBreakdown: false,
-                        ancillaryCosts: v,
-                      })
-                    }
-                    min={0}
-                    max={350_000}
-                    step={5_000}
-                    unit="₪"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setAncillaryExpanded((e) => !e)}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
-                  >
-                    <span>{ancillaryExpanded ? 'הסתר פירוט' : 'פירוט לפי סעיפים'}</span>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 transition-transform ${
-                        ancillaryExpanded ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-                  {ancillaryExpanded && (
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                      <SliderInput
-                        label="מדד תשומות בנייה (ידני)"
-                        value={inputs.ancillaryBreakdown.indexCost}
-                        onChange={(v) => updateAncillaryPart('indexCost', v)}
-                        min={0}
-                        max={200_000}
-                        step={2_500}
-                        unit="₪"
-                        compact
-                      />
-                      <SliderInput
-                        label='עו"ד, יועץ ושמאות'
-                        value={inputs.ancillaryBreakdown.legalAdvisorCost}
-                        onChange={(v) => updateAncillaryPart('legalAdvisorCost', v)}
-                        min={0}
-                        max={100_000}
-                        step={1_000}
-                        unit="₪"
-                        compact
-                      />
-                      <SliderInput
-                        label="מזגנים ואבזור"
-                        value={inputs.ancillaryBreakdown.acEquipmentCost}
-                        onChange={(v) => updateAncillaryPart('acEquipmentCost', v)}
-                        min={0}
-                        max={100_000}
-                        step={1_000}
-                        unit="₪"
-                        compact
-                      />
-                    </div>
-                  )}
-                </>
+              {inputs.autoCalculateMadad && (
+                <SliderInput
+                  label="קצב עליית מדד תשומות הבנייה שנתי משוער"
+                  value={inputs.annualMadadRate}
+                  onChange={(v) => update('annualMadadRate', v)}
+                  min={0}
+                  max={6}
+                  step={0.25}
+                  unit="%"
+                  compact
+                />
               )}
             </div>
+
+            <SliderInput
+              label="עלויות יום חתימה (חלק מהנלוות — עו&quot;ד, יועץ, שמאות)"
+              value={inputs.signingDayFees}
+              onChange={(v) => update('signingDayFees', Math.max(0, v))}
+              min={0}
+              max={60_000}
+              step={2_500}
+              unit="₪"
+              compact
+              tooltip="סכום הנדרש במזומן סביב יום החתימה; נכלל בחישוב צוואר הבקבוק ל-45 יום (ללא ספירה כפולה)."
+            />
+
+            <SliderInput
+              label='עו"ד, יועץ משכנתא ושמאות (סה"כ)'
+              value={inputs.ancillaryBreakdown.legalAdvisorCost}
+              onChange={(v) => updateAncillaryPart('legalAdvisorCost', v)}
+              min={0}
+              max={100_000}
+              step={1_000}
+              unit="₪"
+              compact
+            />
+
+            <SliderInput
+              label="מזגנים ואבזור להשכרה"
+              value={inputs.ancillaryBreakdown.acEquipmentCost}
+              onChange={(v) => updateAncillaryPart('acEquipmentCost', v)}
+              min={0}
+              max={100_000}
+              step={1_000}
+              unit="₪"
+              compact
+            />
+
+            <SliderInput
+              label='עלויות מכירה (עו"ד, תיווך / ריענון)'
+              value={inputs.sellingCosts}
+              onChange={(v) => update('sellingCosts', v)}
+              min={0}
+              max={150_000}
+              step={5_000}
+              unit="₪"
+              tooltip='הערכה שמרנית למכירה במערבא (עו"ד מכירה ~15,000 ₪ + תיווך מקומי או ריענון קל). ניתן לאפס ל-0 ₪ אם מוכרים באופן עצמאי.'
+            />
 
             <SliderInput
               label="תקופת המשכנתא"
@@ -1153,6 +1079,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               max={30}
               step={1}
               unit="שנים"
+              compact
             />
 
             <SliderInput
@@ -1163,16 +1090,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               max={600}
               step={10}
               unit="₪"
-            />
-
-            <SliderInput
-              label="עלויות מכירה / תיווך / קנס"
-              value={inputs.sellingCosts}
-              onChange={(v) => update('sellingCosts', v)}
-              min={0}
-              max={150_000}
-              step={2_500}
-              unit="₪"
+              compact
             />
 
             <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
@@ -1211,19 +1129,20 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
           ref={chartsSectionRef}
           className="lg:col-span-7 space-y-5 lg:sticky lg:top-20"
         >
-          {/* TIER 1: Single Calm Hero Summary Card */}
+          {/* TIER 1: Hero Summary Card */}
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-6 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="text-xs font-semibold text-slate-500">
-                  רווח נקי צפוי עד מכירה ({summary.exitDateLabel})
+                  רווח נקי צפוי עד מכירה ({summary.exitDateLabel}
+                  {showRealValues ? ' • ריאלי 2026' : ''})
                 </div>
                 <div
                   className={`text-3xl sm:text-4xl font-extrabold tabular-nums tracking-tight mt-1 ${
-                    summary.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                    displayNetProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
                   }`}
                 >
-                  {formatILS(summary.netProfit, true)}
+                  {formatILS(displayNetProfit, true)}
                 </div>
                 <p className="text-xs sm:text-sm text-slate-500 mt-1.5 tabular-nums">
                   תשואה כוללת{' '}
@@ -1247,7 +1166,6 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               </span>
             </div>
 
-            {/* Break-Even & Neighborhood Flood Safety Margin Footer */}
             <div
               className={`rounded-xl px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2 tabular-nums ${
                 belowBreakEven
@@ -1263,9 +1181,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 )}
                 <span>
                   מחיר איזון לרווח 0 ₪:{' '}
-                  <strong className="text-slate-900">
-                    {formatILS(summary.breakEvenSalePrice)}
-                  </strong>
+                  <strong className="text-slate-900">{formatILS(displayBreakEven)}</strong>
                 </span>
               </div>
               <div className="font-semibold">
@@ -1303,17 +1219,19 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 {formatILS(summary.fullMonthlyMortgagePayment)}
               </div>
               <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
-                שיא בבנייה: {formatILS(summary.peakConstructionPayment)}
+                {summary.gapLoanMonthlyPayment > 0
+                  ? `+${formatILS(summary.gapLoanMonthlyPayment)} הלוואה משלימה`
+                  : `שיא בבנייה: ${formatILS(summary.peakConstructionPayment)}`}
               </div>
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
               <div className="text-xs text-slate-500 font-medium">מזומן ביד במכירה</div>
               <div className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums mt-1">
-                {formatILS(summary.cashFromSale)}
+                {formatILS(displayCashFromSale)}
               </div>
               <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
-                יתרה לסילוק: {formatCompactILS(summary.remainingBalanceAtExit)}
+                יתרת משכנתא: {formatCompactILS(summary.remainingBalanceAtExit)}
               </div>
             </div>
 
@@ -1356,33 +1274,28 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
             </div>
           </div>
 
-          {/* Single Clean Visualization Card with Inner Pill View-Switchers */}
+          {/* Main Visualization Card */}
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-5 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
                   {chartView === 'cashflow' && 'תזרים חודשי פנוי לאורך ציר הזמן'}
                   {chartView === 'breakdown' && 'פירוק הרווח ומאזן העסקה'}
-                  {chartView === 'tranches' &&
-                    (isContractMode
-                      ? 'לוח תשלומים חוזי מדויק (8 פעימות)'
-                      : 'מדרגות משיכה בבנייה (השוואת גרייס)')}
+                  {chartView === 'tranches' && 'לוח תשלומים חוזי מדויק (8 פעימות)'}
                   {chartView === 'holdVsSell' && 'מכירה מיד מול המשך החזקה (10–30 שנה)'}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {chartView === 'cashflow' && cashFlowTakeaway}
                   {chartView === 'breakdown' &&
-                    `מחיר מכירה ${formatILS(summary.expectedSalePrice)} בניכוי יתרת משכנתא, הון עצמי והוצאות`}
+                    `מחיר מכירה ${formatILS(defl(summary.expectedSalePrice))} בניכוי משכנתא, גישור, הון עצמי ועלויות`}
                   {chartView === 'tranches' &&
-                    (isContractMode
-                      ? 'חלוקה אוטומטית מהון עצמי למשכנתא + מדד תשומות משוער לכל סעיף'
-                      : 'החזר חודשי משוער בכל פעימת קבלן (ללא ביטוח)')}
+                    'חלוקה אוטומטית מהון עצמי וגישור למשכנתא + מדד תשומות משוער לכל סעיף'}
                   {chartView === 'holdVsSell' &&
-                    'השוואת המשך החזקת הדירה עם עליית שכירות מול מכירה במועד החוקי והשקעת התמורה בשוק ההון'}
+                    'השוואת המשך החזקת הדירה מול מכירה במועד החוקי והשקעת התמורה בשוק ההון'}
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl shrink-0">
+              <div className="grid grid-cols-2 sm:flex sm:items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
                 {(
                   [
                     { id: 'cashflow', label: 'תזרים חודשי' },
@@ -1407,7 +1320,6 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               </div>
             </div>
 
-            {/* VIEW 1: Cash Flow Area Chart with Exact Contract Milestone Markers */}
             {chartView === 'cashflow' && (
               <div className="space-y-3">
                 <div className="h-72 sm:h-80 w-full" dir="ltr">
@@ -1460,7 +1372,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                                 </span>
                               </div>
                               <div className="flex justify-between gap-5">
-                                <span className="text-slate-500">משכנתא + ביטוח:</span>
+                                <span className="text-slate-500">החזר הלוואות + ביטוח:</span>
                                 <span className="font-semibold text-slate-800">
                                   {formatILS(d.mortgage)}
                                 </span>
@@ -1541,7 +1453,6 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                   </ResponsiveContainer>
                 </div>
 
-                {/* Exact Key Milestone Pills */}
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600 pt-1">
                   {summary.firstMajorTrancheDateLabel && (
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800">
@@ -1567,7 +1478,6 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               </div>
             )}
 
-            {/* VIEW 2: Profit Breakdown Chart + Accounting Table */}
             {chartView === 'breakdown' && (
               <div className="space-y-5">
                 <div className="h-60 w-full" dir="ltr">
@@ -1621,41 +1531,49 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                   <div className="flex justify-between py-1">
                     <span className="text-slate-600">מחיר מכירה צפוי ({summary.exitDateLabel})</span>
                     <span className="font-bold text-slate-900">
-                      {formatILS(summary.expectedSalePrice)}
+                      {formatILS(defl(summary.expectedSalePrice))}
                     </span>
                   </div>
                   <div className="flex justify-between py-1">
                     <span className="text-slate-600">יתרת משכנתא לסילוק</span>
                     <span className="text-rose-600 font-medium">
-                      {formatILS(-summary.remainingBalanceAtExit)}
+                      {formatILS(-defl(summary.remainingBalanceAtExit))}
                     </span>
                   </div>
+                  {summary.remainingGapDebtAtExit > 0 && (
+                    <div className="flex justify-between py-1">
+                      <span className="text-slate-600">החזר גישור 45 יום במכירה</span>
+                      <span className="text-rose-600 font-medium">
+                        {formatILS(-defl(summary.remainingGapDebtAtExit))}
+                      </span>
+                    </div>
+                  )}
                   {(inputs.sellingCosts > 0 || summary.capitalGainsTax > 0) && (
                     <div className="flex justify-between py-1">
                       <span className="text-slate-600">עלויות מכירה ומס שבח</span>
                       <span className="text-rose-600 font-medium">
-                        {formatILS(-(inputs.sellingCosts + summary.capitalGainsTax))}
+                        {formatILS(-defl(inputs.sellingCosts + summary.capitalGainsTax))}
                       </span>
                     </div>
                   )}
                   <div className="flex justify-between py-1.5 px-3 bg-slate-50 rounded-xl font-bold">
                     <span className="text-slate-800">מזומן נקי ביד במכירה</span>
-                    <span className="text-indigo-700">{formatILS(summary.cashFromSale)}</span>
+                    <span className="text-indigo-700">{formatILS(displayCashFromSale)}</span>
                   </div>
                   <div className="flex justify-between py-1">
-                    <span className="text-slate-600">הון עצמי נטו מהכיס</span>
+                    <span className="text-slate-600">הון עצמי + נלוות המשך</span>
                     <span className="text-slate-700">
-                      {formatILS(-summary.effectiveInitialEquity)}
+                      {formatILS(-(summary.effectiveInitialEquity + summary.laterAncillaryCosts))}
                     </span>
                   </div>
-                  <div className="flex justify-between py-1">
-                    <span className="text-slate-600">
-                      עלויות נלוות (כולל מדד {formatILS(summary.totalAutoMadad)})
-                    </span>
-                    <span className="text-slate-700">
-                      {formatILS(-summary.effectiveAncillaryCosts)}
-                    </span>
-                  </div>
+                  {summary.totalGapLoanPaymentsMade > 0 && (
+                    <div className="flex justify-between py-1">
+                      <span className="text-slate-600">תשלומי הלוואה משלימה</span>
+                      <span className="text-slate-700">
+                        {formatILS(-summary.totalGapLoanPaymentsMade)}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between py-1">
                     <span className="text-slate-600">תשלומי בנייה (משכנתא + ביטוח)</span>
                     <span className="text-slate-700">
@@ -1675,33 +1593,33 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     </span>
                   </div>
                   <div className="flex justify-between py-2 px-3 rounded-xl bg-emerald-50/70 border border-emerald-200/70 font-extrabold text-sm text-emerald-900">
-                    <span>רווח נקי כולל</span>
-                    <span>{formatILS(summary.netProfit, true)}</span>
+                    <span>רווח נקי כולל {showRealValues ? '(ריאלי 2026)' : ''}</span>
+                    <span>{formatILS(displayNetProfit, true)}</span>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* VIEW 3: Upgraded Exact 8-Milestone Contract Payment Schedule Table */}
             {chartView === 'tranches' && (
               <div className="overflow-x-auto">
-                {isContractMode ? (
-                  <table className="w-full text-[11px] text-right border-collapse tabular-nums whitespace-nowrap">
-                    <thead>
-                      <tr className="bg-slate-50 text-slate-600 border-b border-slate-200">
-                        <th className="py-2.5 px-2 font-bold">סעיף</th>
-                        <th className="py-2.5 px-2 font-bold">תאריך</th>
-                        <th className="py-2.5 px-2 font-bold">אחוז</th>
-                        <th className="py-2.5 px-2 font-bold">סכום תשלום</th>
-                        <th className="py-2.5 px-2 font-bold">מהון עצמי</th>
-                        <th className="py-2.5 px-2 font-bold">משיכה ממשכנתא</th>
-                        <th className="py-2.5 px-2 font-bold">מצטבר משכנתא</th>
-                        <th className="py-2.5 px-2 font-bold">חלקי / ללא גרייס</th>
-                        <th className="py-2.5 px-2 font-bold">מדד משוער</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {summary.computedMilestones.map((row) => (
+                <table className="w-full text-[11px] text-right border-collapse tabular-nums whitespace-nowrap">
+                  <thead>
+                    <tr className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                      <th className="py-2.5 px-2 font-bold">סעיף</th>
+                      <th className="py-2.5 px-2 font-bold">תאריך</th>
+                      <th className="py-2.5 px-2 font-bold">אחוז</th>
+                      <th className="py-2.5 px-2 font-bold">סכום תשלום</th>
+                      <th className="py-2.5 px-2 font-bold">מהון / גישור</th>
+                      <th className="py-2.5 px-2 font-bold">משיכה ממשכנתא</th>
+                      <th className="py-2.5 px-2 font-bold">מצטבר משכנתא</th>
+                      <th className="py-2.5 px-2 font-bold">חלקי / ללא גרייס</th>
+                      <th className="py-2.5 px-2 font-bold">מדד משוער</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {summary.computedMilestones.map((row) => {
+                      const upfrontPortion = row.equityPortion + row.gapPortion;
+                      return (
                         <tr key={row.id} className="hover:bg-slate-50/70">
                           <td className="py-2 px-2 font-bold text-slate-800">{row.clause}</td>
                           <td className="py-2 px-2 text-slate-600">{row.dateDisplay}</td>
@@ -1710,7 +1628,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                             {formatILS(row.totalAmount)}
                           </td>
                           <td className="py-2 px-2 text-emerald-700">
-                            {row.equityPortion > 0 ? formatILS(row.equityPortion) : '—'}
+                            {upfrontPortion > 0 ? formatILS(upfrontPortion) : '—'}
                           </td>
                           <td className="py-2 px-2 text-indigo-700 font-medium">
                             {row.mortgageDrawdown > 0 ? formatILS(row.mortgageDrawdown) : '—'}
@@ -1727,67 +1645,32 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                             {row.madadCost > 0 ? formatILS(row.madadCost) : 'פטור'}
                           </td>
                         </tr>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-900">
-                        <td className="py-2.5 px-2" colSpan={2}>
-                          סה&quot;כ חוזה
-                        </td>
-                        <td className="py-2.5 px-2">{totalMilestonePct}%</td>
-                        <td className="py-2.5 px-2">{formatILS(inputs.contractPrice)}</td>
-                        <td className="py-2.5 px-2 text-emerald-800">
-                          {formatILS(summary.effectiveInitialEquity)}
-                        </td>
-                        <td className="py-2.5 px-2 text-indigo-800">
-                          {formatILS(summary.effectiveMortgageAmount)}
-                        </td>
-                        <td className="py-2.5 px-2" colSpan={2} />
-                        <td className="py-2.5 px-2 text-amber-800">
-                          {formatILS(summary.totalAutoMadad)}
-                        </td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                ) : (
-                  <table className="w-full text-xs text-right border-collapse tabular-nums">
-                    <thead>
-                      <tr className="bg-slate-50 text-slate-600 border-b border-slate-200">
-                        <th className="py-2.5 px-3 font-bold">פעימה</th>
-                        <th className="py-2.5 px-3 font-bold">תאריך</th>
-                        <th className="py-2.5 px-3 font-bold">משכנתא מצטברת</th>
-                        <th className="py-2.5 px-3 font-bold">ללא גרייס</th>
-                        <th className="py-2.5 px-3 font-bold">גרייס חלקי</th>
-                        <th className="py-2.5 px-3 font-bold">גרייס מלא</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {summary.trancheComparison.map((row) => (
-                        <tr key={row.trancheIndex} className="hover:bg-slate-50/70">
-                          <td className="py-2.5 px-3 font-semibold text-slate-800">
-                            פעימה {row.trancheIndex}
-                          </td>
-                          <td className="py-2.5 px-3 text-slate-600">{row.dateLabel}</td>
-                          <td className="py-2.5 px-3 font-semibold text-slate-900">
-                            {formatILS(row.cumulativeDrawn)}
-                          </td>
-                          <td className="py-2.5 px-3 text-slate-700">
-                            {formatILS(row.paymentNoGrace)}
-                          </td>
-                          <td className="py-2.5 px-3 font-bold text-indigo-700">
-                            {formatILS(row.paymentPartialGrace)}
-                          </td>
-                          <td className="py-2.5 px-3 text-slate-500">
-                            {formatILS(row.paymentFullGrace)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-900">
+                      <td className="py-2.5 px-2" colSpan={2}>
+                        סה&quot;כ חוזה
+                      </td>
+                      <td className="py-2.5 px-2">{totalMilestonePct}%</td>
+                      <td className="py-2.5 px-2">{formatILS(inputs.contractPrice)}</td>
+                      <td className="py-2.5 px-2 text-emerald-800">
+                        {formatILS(inputs.contractPrice - summary.totalMortgageDrawn)}
+                      </td>
+                      <td className="py-2.5 px-2 text-indigo-800">
+                        {formatILS(summary.totalMortgageDrawn)}
+                      </td>
+                      <td className="py-2.5 px-2" colSpan={2} />
+                      <td className="py-2.5 px-2 text-amber-800">
+                        {formatILS(summary.totalAutoMadad)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
               </div>
             )}
-            {/* VIEW 4: Hold vs. Sell Simulation */}
+
             {chartView === 'holdVsSell' && (
               <HoldVsSellView
                 holdSummary={holdSummary}
@@ -1797,6 +1680,8 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 onHorizonChange={(h) => update('holdHorizonYears', h)}
                 stockTrackId={invInputs.riskProfile}
                 stockAnnualReturn={invInputs.expectedAnnualReturn}
+                showRealValues={showRealValues}
+                annualInflation={invInputs.annualInflation}
               />
             )}
           </div>

@@ -18,6 +18,7 @@ function migrateRiskProfile(id: unknown): RiskProfileId {
   }
   if (id === 'solid') return 'moneyMarket';
   if (id === 'balanced') return 'general';
+  if (id === 'msciWorld') return 'generalEquity';
   if (id === 'aggressive') return 'nasdaq100';
   return DEFAULT_SIMULATOR_STATE.investment.riskProfile;
 }
@@ -51,6 +52,10 @@ function mergeWithDefaults(parsed: Partial<SimulatorState> | null): SimulatorSta
       riskProfile: migrateRiskProfile(parsed.investment?.riskProfile),
     },
     comparisonMode: parsed.comparisonMode ?? DEFAULT_SIMULATOR_STATE.comparisonMode,
+    showRealValues:
+      parsed.showRealValues ??
+      parsed.investment?.showRealValues ??
+      DEFAULT_SIMULATOR_STATE.showRealValues,
   };
 }
 

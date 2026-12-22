@@ -17,25 +17,21 @@ import {
 
 /**
  * Extracts exact monthly net out-of-pocket cash flows from Tab 1's Real Estate simulation
+ * (including equity, later ancillary costs, mortgage, insurance, supplemental gap loan payments, and rent)
  * so Mirror Mode invests the exact same shekels on the exact same months.
  */
 export function extractRealEstateOutOfPocketSeries(
   reSummary: RealEstateSummary
 ): number[] {
   const deposits: number[] = new Array(reSummary.totalMonths + 1).fill(0);
-  deposits[0] = reSummary.effectiveInitialEquity + reSummary.effectiveAncillaryCosts;
+  deposits[0] = reSummary.effectiveInitialEquity + reSummary.laterAncillaryCosts;
 
   for (const row of reSummary.rows) {
-    // Positive when deal requires cash outflow; negative when rental produces net surplus
     deposits[row.month] = -row.netCashFlowToDeal;
   }
   return deposits;
 }
 
-/**
- * Solves for the annual gross stock return (%) needed for the capital market portfolio
- * to match targetNetProfit within ±1 ILS (returns null only if impossible within [-25%, 65%]).
- */
 export function findBreakEvenStockReturn(
   deposits: number[],
   targetNetProfit: number,
@@ -46,7 +42,7 @@ export function findBreakEvenStockReturn(
       deposits,
       annualRate,
       invInputs.annualManagementFee,
-      invInputs.depositFee,
+      0,
       invInputs.taxTrack,
       invInputs.annualInflation
     );
@@ -86,11 +82,13 @@ function computeInterimRealEstateProfits(
   const impliedRate = reSummary.impliedAnnualAppreciation / 100;
   const waveDiscount = Math.min(50, Math.max(0, reInputs.salePriceWaveDiscountPercent || 0));
   let cumulativeMortgageAndIns = 0;
+  let cumulativeGapPaid = 0;
   let cumulativeNetRent = 0;
   const profits: number[] = [];
 
   for (const row of reSummary.rows) {
     cumulativeMortgageAndIns += row.mortgagePayment + row.insurancePaid;
+    cumulativeGapPaid += row.gapLoanPayment;
     cumulativeNetRent += row.effectiveRent;
 
     const currentMarketValue =
@@ -106,11 +104,18 @@ function computeInterimRealEstateProfits(
       tax = taxableGain * 0.25;
     }
     const cashIfSoldNow =
-      currentMarketValue - row.remainingBalance - reInputs.sellingCosts - tax;
+      currentMarketValue -
+      row.remainingBalance -
+      row.remainingGapBalance -
+      reInputs.sellingCosts -
+      tax;
     const netProfitNow =
       cashIfSoldNow +
       cumulativeNetRent -
-      (reSummary.effectiveInitialEquity + effectiveAncillary + cumulativeMortgageAndIns);
+      (reSummary.effectiveInitialEquity +
+        reSummary.laterAncillaryCosts +
+        cumulativeMortgageAndIns +
+        cumulativeGapPaid);
     profits.push(netProfitNow);
   }
 
@@ -144,7 +149,7 @@ export function simulateComparison(
       mirrorDeposits,
       invInputs.expectedAnnualReturn,
       invInputs.annualManagementFee,
-      invInputs.depositFee,
+      0,
       invInputs.taxTrack,
       invInputs.annualInflation
     );
@@ -171,7 +176,6 @@ export function simulateComparison(
     capitalMarketNetProfit = invSummary.netProfitNominal;
     capitalMarketTax = invSummary.estimatedTaxAtExit;
 
-    // Exact IRR using the shared multi-period deposit series from Tab 2
     const customIrrFlows = customDeposits.map((d) => -d);
     customIrrFlows[customIrrFlows.length - 1] += invSummary.netFinalBalanceNominal;
     capitalMarketIrr = calculateAnnualizedIRR(customIrrFlows);
@@ -211,8 +215,15 @@ export function simulateComparison(
     invInputs
   );
 
-  // Dynamic 3x3 Sensitivity Matrix centered on current appreciation & current stock return
-  // so the center cell [1][1] ALWAYS matches the main verdict card within ±1 ILS!
+  // Flip Sale Price Drop %: how much sale price can drop before RE net profit equals CM net profit
+  const taxMultiplier = reInputs.capitalGainsTaxExempt ? 1 : 0.75;
+  const requiredPriceDelta =
+    (realEstateNetProfit - capitalMarketNetProfit) / taxMultiplier;
+  const flipSalePriceDropPercent =
+    reSummary.expectedSalePrice > 0
+      ? (requiredPriceDelta / reSummary.expectedSalePrice) * 100
+      : 0;
+
   const centerApp = Number(reSummary.impliedAnnualAppreciation.toFixed(2));
   const appreciationRates = [
     Number((centerApp - 2).toFixed(2)),
@@ -244,7 +255,7 @@ export function simulateComparison(
         depositsForCell,
         stockRate,
         invInputs.annualManagementFee,
-        invInputs.depositFee,
+        0,
         invInputs.taxTrack,
         invInputs.annualInflation
       );
@@ -272,6 +283,7 @@ export function simulateComparison(
     winner,
     profitGap,
     breakEvenStockReturn,
+    flipSalePriceDropPercent,
     realEstateOutOfPocket: reSummary.totalOutOfPocket,
     capitalMarketOutOfPocket,
     realEstateExitValue: reSummary.cashFromSale,

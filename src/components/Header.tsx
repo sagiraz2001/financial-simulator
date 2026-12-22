@@ -20,6 +20,9 @@ import { ActiveTab, SavedScenario } from '../types/simulator';
 interface HeaderProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
+  showRealValues: boolean;
+  onToggleRealValues: (real: boolean) => void;
+  annualInflation: number;
   scenarios: SavedScenario[];
   activeScenarioName: string;
   onSaveScenario: (name: string) => void;
@@ -36,6 +39,9 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   activeTab,
   onTabChange,
+  showRealValues,
+  onToggleRealValues,
+  annualInflation,
   scenarios,
   activeScenarioName,
   onSaveScenario,
@@ -99,10 +105,10 @@ export const Header: React.FC<HeaderProps> = ({
   const isExporting = isExportingExcel || isExportingPdf;
 
   return (
-    <header className="no-print sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
+    <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
       <div className="max-w-[1360px] mx-auto px-4 sm:px-6">
-        <div className="h-16 flex items-center justify-between gap-3">
-          {/* Right: Calm Brand */}
+        <div className="h-16 flex items-center justify-between gap-2 sm:gap-3">
+          {/* Right: Brand */}
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
               <Calculator className="w-4.5 h-4.5" />
@@ -111,7 +117,7 @@ export const Header: React.FC<HeaderProps> = ({
               <h1 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight truncate">
                 סימולטור פיננסי
               </h1>
-              <p className="text-[11px] text-slate-500 truncate hidden sm:block">
+              <p className="text-[11px] text-slate-500 truncate hidden lg:block">
                 דירה בהנחה מול שוק ההון • {activeScenarioName}
               </p>
             </div>
@@ -129,7 +135,7 @@ export const Header: React.FC<HeaderProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => onTabChange(tab.id)}
-                  className={`inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded-full transition-all whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full transition-all whitespace-nowrap ${
                     isActive
                       ? 'bg-white text-indigo-700 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -142,9 +148,35 @@ export const Header: React.FC<HeaderProps> = ({
             })}
           </nav>
 
-          {/* Left: Just TWO Tidy Dropdowns */}
-          <div className="flex items-center gap-2 shrink-0">
-            {/* Dropdown 1: Scenarios (Save / Load / Delete / Reset) */}
+          {/* Left: Global Nominal/Real Toggle (Desktop) + 2 Tidy Dropdowns */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Global Nominal / Real Purchasing Power Toggle (Desktop) */}
+            <div
+              className="hidden xl:inline-flex items-center p-0.5 bg-slate-100 rounded-xl border border-slate-200/70"
+              role="group"
+              aria-label="מצב תצוגת ערכים"
+            >
+              <button
+                type="button"
+                onClick={() => onToggleRealValues(false)}
+                className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg transition-all whitespace-nowrap ${
+                  !showRealValues ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                נומינלי
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleRealValues(true)}
+                className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg transition-all whitespace-nowrap ${
+                  showRealValues ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                כוח קנייה 2026
+              </button>
+            </div>
+
+            {/* Dropdown 1: Scenarios */}
             <div className="relative" ref={scenarioRef}>
               <button
                 type="button"
@@ -156,11 +188,6 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <FolderOpen className="w-3.5 h-3.5 text-slate-500" />
                 <span>תרחישים</span>
-                {scenarios.length > 0 && (
-                  <span className="px-1.5 py-0.2 bg-slate-100 text-slate-600 rounded-full text-[10px] tabular-nums">
-                    {scenarios.length}
-                  </span>
-                )}
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
               </button>
 
@@ -173,7 +200,7 @@ export const Header: React.FC<HeaderProps> = ({
                     <div className="flex gap-1.5">
                       <input
                         type="text"
-                        placeholder='למשל: "שמרני + כרית 30K"'
+                        placeholder='למשל: "מערבא שמרני"'
                         value={newScenarioName}
                         onChange={(e) => setNewScenarioName(e.target.value)}
                         className="flex-1 text-xs px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
@@ -191,7 +218,7 @@ export const Header: React.FC<HeaderProps> = ({
 
                   <div className="border-t border-slate-100 pt-2.5">
                     <div className="text-[11px] font-bold text-slate-500 mb-1.5">
-                      תרחישים שמורים
+                      תרחישים שמורים ({scenarios.length})
                     </div>
                     {scenarios.length === 0 ? (
                       <p className="text-xs text-slate-400 py-2 text-center">
@@ -250,7 +277,7 @@ export const Header: React.FC<HeaderProps> = ({
               )}
             </div>
 
-            {/* Dropdown 2: Export Report (Excel / PDF / Print) */}
+            {/* Dropdown 2: Export Report */}
             <div className="relative" ref={exportRef}>
               <button
                 type="button"
@@ -320,9 +347,9 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Mobile Segmented Tabs Row */}
-        <div className="md:hidden pb-2.5">
-          <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl">
+        {/* Compact Sub-bar for Mobile Tabs + Global Nominal/Real Toggle on < xl */}
+        <div className="xl:hidden pb-2.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+          <div className="md:hidden grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl">
             {tabs.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
@@ -331,9 +358,7 @@ export const Header: React.FC<HeaderProps> = ({
                   type="button"
                   onClick={() => onTabChange(tab.id)}
                   className={`flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold rounded-lg transition-all ${
-                    isActive
-                      ? 'bg-white text-indigo-700 shadow-xs'
-                      : 'text-slate-600'
+                    isActive ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600'
                   }`}
                 >
                   {tab.icon}
@@ -342,7 +367,37 @@ export const Header: React.FC<HeaderProps> = ({
               );
             })}
           </div>
+
+          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl sm:w-auto">
+            <button
+              type="button"
+              onClick={() => onToggleRealValues(false)}
+              className={`px-3 py-1.5 text-[11px] font-semibold rounded-lg transition-all ${
+                !showRealValues ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              ערכים נומינליים
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleRealValues(true)}
+              className={`px-3 py-1.5 text-[11px] font-semibold rounded-lg transition-all ${
+                showRealValues ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              כוח קנייה של היום (ריאלי)
+            </button>
+          </div>
         </div>
+
+        {/* Subtle Active Real Purchasing Power Indicator */}
+        {showRealValues && (
+          <div className="pb-2 flex justify-center">
+            <span className="inline-flex items-center px-3 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/70 tabular-nums">
+              מוצג בכוח הקנייה של 2026 (בניכוי {annualInflation}% אינפלציה שנתית)
+            </span>
+          </div>
+        )}
       </div>
     </header>
   );

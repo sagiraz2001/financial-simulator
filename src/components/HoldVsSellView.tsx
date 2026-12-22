@@ -16,7 +16,7 @@ import {
   RISK_PROFILES,
   RiskProfileId,
 } from '../types/simulator';
-import { formatCompactILS, formatILS } from '../utils/formatters';
+import { deflateToToday, formatCompactILS, formatILS } from '../utils/formatters';
 import { SliderInput } from './SliderInput';
 
 interface HoldVsSellViewProps {
@@ -27,6 +27,8 @@ interface HoldVsSellViewProps {
   onHorizonChange: (val: HoldHorizonYears) => void;
   stockTrackId: RiskProfileId;
   stockAnnualReturn: number;
+  showRealValues: boolean;
+  annualInflation: number;
 }
 
 export const HoldVsSellView: React.FC<HoldVsSellViewProps> = ({
@@ -37,12 +39,23 @@ export const HoldVsSellView: React.FC<HoldVsSellViewProps> = ({
   onHorizonChange,
   stockTrackId,
   stockAnnualReturn,
+  showRealValues,
+  annualInflation,
 }) => {
   const trackLabel =
     RISK_PROFILES.find((p) => p.id === stockTrackId)?.shortLabel ?? 'שוק ההון';
+  const defl = (val: number, yrsFromHandover: number) =>
+    deflateToToday(val, yrsFromHandover + 2.75, annualInflation, showRealValues);
+
   const sel = holdSummary.selectedHorizonRow;
-  const diff = sel.differenceHoldMinusSell;
+  const diff = defl(sel.differenceHoldMinusSell, sel.yearsFromHandover);
   const holdLeads = diff >= 0;
+
+  const chartData = holdSummary.chartPoints.map((pt) => ({
+    ...pt,
+    holdNetWealth: Math.round(defl(pt.holdNetWealth, pt.yearFromHandover)),
+    sellAndInvestNetWealth: Math.round(defl(pt.sellAndInvestNetWealth, pt.yearFromHandover)),
+  }));
 
   const horizons: { val: HoldHorizonYears; label: string }[] = [
     { val: 10, label: '10 שנים' },
@@ -135,7 +148,7 @@ export const HoldVsSellView: React.FC<HoldVsSellViewProps> = ({
         <div className="h-64 sm:h-72 w-full" dir="ltr">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart
-              data={holdSummary.chartPoints}
+              data={chartData}
               margin={{ top: 14, right: 20, left: 6, bottom: 6 }}
             >
               <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
@@ -250,23 +263,29 @@ export const HoldVsSellView: React.FC<HoldVsSellViewProps> = ({
                 }
               >
                 <td className="py-2 px-2.5 font-bold text-slate-800">{r.label}</td>
-                <td className="py-2 px-2.5 text-slate-800">{formatCompactILS(r.propertyValue)}</td>
-                <td className="py-2 px-2.5 text-slate-600">
-                  {r.remainingMortgage > 100 ? formatCompactILS(r.remainingMortgage) : '0 ₪ (סולקה)'}
+                <td className="py-2 px-2.5 text-slate-800">
+                  {formatCompactILS(defl(r.propertyValue, r.yearsFromHandover))}
                 </td>
-                <td className="py-2 px-2.5 text-slate-800">{formatILS(r.monthlyRentAtHorizon)}</td>
+                <td className="py-2 px-2.5 text-slate-600">
+                  {r.remainingMortgage > 100
+                    ? formatCompactILS(defl(r.remainingMortgage, r.yearsFromHandover))
+                    : '0 ₪ (סולקה)'}
+                </td>
+                <td className="py-2 px-2.5 text-slate-800">
+                  {formatILS(defl(r.monthlyRentAtHorizon, r.yearsFromHandover))}
+                </td>
                 <td
                   className={`py-2 px-2.5 font-semibold ${
                     r.monthlyNetCashFlowAtHorizon >= 0 ? 'text-emerald-700' : 'text-rose-600'
                   }`}
                 >
-                  {formatILS(r.monthlyNetCashFlowAtHorizon, true)}
+                  {formatILS(defl(r.monthlyNetCashFlowAtHorizon, r.yearsFromHandover), true)}
                 </td>
                 <td className="py-2 px-2.5 font-bold text-indigo-700">
-                  {formatILS(r.cumulativeHoldNetProfit, true)}
+                  {formatILS(defl(r.cumulativeHoldNetProfit, r.yearsFromHandover), true)}
                 </td>
                 <td className="py-2 px-2.5 font-bold text-emerald-700">
-                  {formatILS(r.sellAndInvestNetProfit, true)}
+                  {formatILS(defl(r.sellAndInvestNetProfit, r.yearsFromHandover), true)}
                 </td>
               </tr>
             ))}

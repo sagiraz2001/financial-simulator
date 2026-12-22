@@ -139,3 +139,17 @@ export function formatDateHebrew(date: Date = new Date()): string {
     year: 'numeric',
   }).format(date);
 }
+
+/**
+ * Deflates a nominal future amount to today's (2026) purchasing power.
+ */
+export function deflateToToday(
+  amount: number,
+  elapsedYears: number,
+  annualInflationPercent: number,
+  enabled: boolean
+): number {
+  if (!enabled || elapsedYears <= 0 || annualInflationPercent === 0) return amount;
+  const factor = Math.pow(1 + annualInflationPercent / 100, elapsedYears);
+  return factor > 0 ? amount / factor : amount;
+}

@@ -7,7 +7,12 @@ import {
   RISK_PROFILES,
   SimulatorState,
 } from '../types/simulator';
-import { formatDateHebrew, formatDateISO, formatHebrewMonthYear } from './formatters';
+import {
+  deflateToToday,
+  formatDateHebrew,
+  formatDateISO,
+  formatHebrewMonthYear,
+} from './formatters';
 
 const CURRENCY_FMT = '#,##0" ₪"';
 const PERCENT_FMT = '0.0%';
@@ -114,11 +119,12 @@ export async function exportSimulationToExcel(
   const dateIso = formatDateISO();
 
   const graceLabel =
-    state.realEstate.graceMode === 'none'
-      ? 'ללא גרייס'
-      : state.realEstate.graceMode === 'partial'
-        ? 'גרייס חלקי'
-        : 'גרייס מלא';
+    state.realEstate.graceMode === 'none' ? 'ללא גרייס' : 'גרייס חלקי';
+  const modeDisplayLabel = state.showRealValues
+    ? `כוח קנייה 2026 (ריאלי, אינפלציה ${state.investment.annualInflation}%)`
+    : 'ערכים נומינליים';
+  const defl = (val: number, yrs = reSummary.totalYears) =>
+    deflateToToday(val, yrs, state.investment.annualInflation, state.showRealValues);
 
   const taxLabel =
     state.investment.taxTrack === 'real25'
@@ -145,14 +151,14 @@ export async function exportSimulationToExcel(
   styleBanner(
     ws1,
     'סימולטור החלטות פיננסיות | דירה בהנחה מול שוק ההון — תקציר מנהלים',
-    `תרחיש: ${scenarioName}  |  תאריך הפקה: ${dateHebrew}  |  מצב השוואה: ${
-      comparison.mode === 'mirror' ? 'שקל מול שקל (הוגן)' : 'השוואה חופשית'
+    `תרחיש: ${scenarioName}  |  תאריך: ${dateHebrew}  |  מצב: ${modeDisplayLabel}  |  ${
+      comparison.mode === 'mirror' ? 'שקל מול שקל' : 'השוואה חופשית'
     }`,
     4
   );
 
   ws1.addRow([]);
-  const h1 = ws1.addRow(['מדד השוואה', 'נדל"ן (דירה בהנחה)', 'שוק ההון', 'הערות / פער']);
+  const h1 = ws1.addRow(['מדד השוואה (סיכום להחלטה)', 'נדל"ן (דירה בהנחה)', 'שוק ההון', 'הערות / פער']);
   styleHeaderRow(h1);
 
   const winnerText =
@@ -162,42 +168,75 @@ export async function exportSimulationToExcel(
         ? 'שוק ההון מנצח'
         : 'תיקו';
 
+  const gap45Desc =
+    reSummary.upfrontEquityGap === 0
+      ? 'אין פער מזומן ב-45 יום'
+      : reSummary.gapFundingMode === 'family'
+        ? `פער ${Math.round(reSummary.upfrontEquityGap).toLocaleString('he-IL')} ₪ — עזרה משפחתית (0% במכירה)`
+        : `פער ${Math.round(reSummary.upfrontEquityGap).toLocaleString('he-IL')} ₪ — הלוואה משלימה (+${Math.round(reSummary.gapLoanMonthlyPayment).toLocaleString('he-IL')} ₪/ח׳)`;
+
   const kpiRows: [string, number | string, number | string, string, string?][] = [
     [
       'רווח נקי כולל אחרי מס',
-      Math.round(comparison.realEstateNetProfit),
-      Math.round(comparison.capitalMarketNetProfit),
-      `${winnerText} בפער של ${Math.round(comparison.profitGap).toLocaleString('he-IL')} ₪`,
+      Math.round(defl(comparison.realEstateNetProfit)),
+      Math.round(
+        defl(
+          comparison.capitalMarketNetProfit,
+          comparison.mode === 'mirror' ? reSummary.totalYears : state.investment.horizonYears
+        )
+      ),
+      `${winnerText} בפער של ${Math.round(defl(comparison.profitGap)).toLocaleString('he-IL')} ₪`,
       CURRENCY_FMT,
     ],
     [
       'שווי נטו / מזומן ביד ביציאה',
-      Math.round(comparison.realEstateExitValue),
-      Math.round(comparison.capitalMarketExitValue),
-      'לאחר סילוק משכנתא וניכוי מסים',
+      Math.round(defl(comparison.realEstateExitValue)),
+      Math.round(
+        defl(
+          comparison.capitalMarketExitValue,
+          comparison.mode === 'mirror' ? reSummary.totalYears : state.investment.horizonYears
+        )
+      ),
+      'לאחר סילוק משכנתא, גישור ומסים',
       CURRENCY_FMT,
     ],
     [
-      'סה"כ כסף שיצא מהכיס',
+      'סה"כ כסף שיצא מהכיס (נומינלי)',
       Math.round(comparison.realEstateOutOfPocket),
       Math.round(comparison.capitalMarketOutOfPocket),
       comparison.mode === 'mirror' ? 'זהה בשני המסלולים' : 'לפי הגדרת כל טאב',
       CURRENCY_FMT,
     ],
     [
-      'תשואה שנתית משוקללת (IRR)',
+      'מבחן הישרדות — תזרים חודשי',
+      reSummary.negativeCashFlowMonthsCount === 0
+        ? 'עובר חלק (0 חודשים שליליים)'
+        : `${reSummary.negativeCashFlowMonthsCount} חודשים במינוס`,
+      '-',
+      `יתרה מינימלית: ${Math.round(reSummary.minDisposableCashFlow).toLocaleString('he-IL')} ₪`,
+      undefined,
+    ],
+    [
+      'מבחן הישרדות — צוואר בקבוק 45 יום',
+      Math.round(reSummary.upfrontEquityGap),
+      '-',
+      gap45Desc,
+      CURRENCY_FMT,
+    ],
+    [
+      'תשואה שנתית משוקללת (IRR נומינלי)',
       comparison.realEstateIrr / 100,
       comparison.capitalMarketIrr / 100,
       comparison.breakEvenStockReturn !== null
-        ? `נקודת איזון לשוק ההון: ${comparison.breakEvenStockReturn.toFixed(1)}% לשנה`
+        ? `נקודת היפוך לשוק ההון: ${comparison.breakEvenStockReturn.toFixed(1)}% לשנה`
         : '',
       PERCENT_FMT,
     ],
     [
       'מחיר איזון לרווח 0 ₪ (נדל"ן)',
-      Math.round(reSummary.breakEvenSalePrice),
+      Math.round(defl(reSummary.breakEvenSalePrice)),
       '-',
-      `מרווח ביטחון (הצפת שכונה): ${reSummary.safetyMarginPercent.toFixed(1)}%`,
+      `סופג עד ${reSummary.safetyMarginPercent.toFixed(1)}%- ירידה (היפוך ב-${comparison.flipSalePriceDropPercent.toFixed(1)}%-)`,
       CURRENCY_FMT,
     ],
     [
@@ -206,13 +245,6 @@ export async function exportSimulationToExcel(
       '-',
       `לפי הכנסה מוכרת ${Math.round(reSummary.effectiveBankIncome).toLocaleString('he-IL')} ₪ | בפועל: ${reSummary.actualDtiPercent.toFixed(1)}%`,
       PERCENT_FMT,
-    ],
-    [
-      'מס משוער ביציאה',
-      Math.round(comparison.realEstateTax),
-      Math.round(comparison.capitalMarketTax),
-      state.realEstate.capitalGainsTaxExempt ? 'נדל"ן בפטור מס שבח' : 'כולל מס שבח 25%',
-      CURRENCY_FMT,
     ],
   ];
 

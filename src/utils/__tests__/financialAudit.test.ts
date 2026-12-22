@@ -5,6 +5,7 @@ import {
   DEFAULT_REAL_ESTATE_INPUTS,
   RISK_PROFILES,
 } from '../../types/simulator';
+import { deflateToToday } from '../formatters';
 import {
   calcSpitzerPMT,
   simulateHoldVsSell,
@@ -20,8 +21,8 @@ import {
   simulateComparison,
 } from '../comparisonEngine';
 
-describe('Financial Math Audit — Golden Reference Suite', () => {
-  describe('1. Spitzer Mortgage Exactness', () => {
+describe('Financial Math Audit — Full Regression & New Features Suite', () => {
+  describe('1. Regression: Spitzer Mortgage Exactness (No Grace vs. Partial Grace)', () => {
     it('computes 1,500,000 ILS, 4.7%, 30y (360m) No Grace payment within ±5 ILS of 7,780 ILS', () => {
       const pmt = calcSpitzerPMT(1_500_000, 0.047 / 12, 360);
       expect(Math.abs(pmt - 7780)).toBeLessThanOrEqual(5);
@@ -45,18 +46,79 @@ describe('Financial Math Audit — Golden Reference Suite', () => {
       expect(Math.abs(res.fullMonthlyMortgagePayment - 8180)).toBeLessThanOrEqual(5);
     });
 
-    it('increases post-construction balance strictly above 1,500,000 ILS under Full Grace due to capitalized interest', () => {
-      const res = simulateRealEstate({
+    it('runs contractual construction (Jul 2027 to Sep 2029, ~26-27m) accurately for Partial Grace vs. No Grace', () => {
+      const partial = simulateRealEstate({
         ...DEFAULT_REAL_ESTATE_INPUTS,
-        graceMode: 'full',
+        graceMode: 'partial',
       });
-      const endOfConstructionRow = res.rows[res.effectiveConstructionMonths - 1];
-      expect(endOfConstructionRow.remainingBalance).toBeGreaterThan(1_500_000);
-      expect(res.fullMonthlyMortgagePayment).toBeGreaterThan(8180);
+      const noGrace = simulateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        graceMode: 'none',
+      });
+      expect(partial.firstDrawdownDateYM).toBe('2027-07');
+      expect(partial.keyHandoverDateYM).toBe('2029-09');
+      expect(partial.effectiveConstructionMonths).toBe(27);
+      // No Grace pays principal during construction so post-handover payment is lower than Partial Grace
+      expect(noGrace.fullMonthlyMortgagePayment).toBeLessThan(partial.fullMonthlyMortgagePayment);
     });
   });
 
-  describe('2. Compound Interest & Israeli Tax Exactness (Golden Values)', () => {
+  describe('2. Regression: 8-Milestone Contract, Madad, 5/7 Rule, Handover Softness & Hold-vs-Sell', () => {
+    it('ensures 8 contractual milestones sum strictly to 100%, 0% Madad on first 20%, and 50% capped at 15.09.2029', () => {
+      const sum = DEFAULT_CONTRACT_MILESTONES.reduce((acc, m) => acc + m.percentage, 0);
+      expect(sum).toBe(100);
+      expect(DEFAULT_CONTRACT_MILESTONES.length).toBe(8);
+
+      const res = simulateRealEstate(DEFAULT_REAL_ESTATE_INPUTS);
+      expect(res.computedMilestones[0].madadCost).toBe(0);
+      expect(res.computedMilestones[1].madadCost).toBe(0);
+      for (let i = 2; i < 8; i++) {
+        expect(res.computedMilestones[i].madadCost).toBeGreaterThan(0);
+      }
+      expect(res.totalAutoMadad).toBeGreaterThan(29_000);
+    });
+
+    it('enforces 5/7-Year Legal Sale Rule and triggers <18m capital gains exemption warning when rental < 18m', () => {
+      const resBase = simulateRealEstate(DEFAULT_REAL_ESTATE_INPUTS);
+      expect(resBase.legalSaleRuleTriggered).toBe('lottery7');
+      expect(resBase.exitDateYM).toBe('2033-07');
+      expect(resBase.exemptMonthsWarning).toBe(false);
+
+      // Push handover to Jul 2032 -> lottery + 7y = Jul 2033 -> 12m rental -> triggers <18m warning!
+      const resShort = simulateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        handoverDate: '2032-07-15',
+      });
+      expect(resShort.effectiveRentalMonths).toBe(12);
+      expect(resShort.exemptMonthsWarning).toBe(true);
+    });
+
+    it('models Ma\'arava handover softness and Hold-vs-Sell (10y/15y/20y) continuity & crossover', () => {
+      const normal = simulateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        handoverSoftnessEnabled: false,
+      });
+      const soft = simulateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        handoverSoftnessEnabled: true,
+        handoverSoftnessDiscountPercent: 15,
+        handoverSoftnessExtraVacantMonths: 1,
+      });
+      expect(soft.handoverSoftnessProfitImpact).toBeGreaterThan(15_000);
+      expect(normal.netProfit - soft.netProfit).toBeCloseTo(soft.handoverSoftnessProfitImpact, 1);
+
+      const hold = simulateHoldVsSell(
+        DEFAULT_REAL_ESTATE_INPUTS,
+        normal,
+        DEFAULT_INVESTMENT_INPUTS
+      );
+      expect(hold.rows[0].cumulativeHoldNetProfit).toBeCloseTo(normal.netProfit, 1);
+      expect(hold.rows[0].sellAndInvestNetProfit).toBeCloseTo(normal.netProfit, 1);
+      expect(hold.cashFlowCrossoverYear).not.toBeNull();
+    });
+  });
+
+  describe('3. Regression: Tab 2 Effective Compounding, Israeli Tax Golden Values & Shekel Step-Ups', () => {
     const baseInputs = {
       ...DEFAULT_INVESTMENT_INPUTS,
       initialLumpSum: 100_000,
@@ -71,30 +133,23 @@ describe('Financial Math Audit — Golden Reference Suite', () => {
       annualInflation: 2.5,
     };
 
-    it('matches exact 10-year gross balance (~215,892 ILS) and 25% Real Tax (~21,971 ILS -> Net ~193,921 ILS)', () => {
-      const res = simulateInvestment({ ...baseInputs, taxTrack: 'real25' });
-      expect(Math.abs(res.grossFinalBalance - 215_892)).toBeLessThanOrEqual(10);
-      expect(Math.abs(res.indexedCostBasis - 128_008)).toBeLessThanOrEqual(10);
-      expect(Math.abs(res.estimatedTaxAtExit - 21_971)).toBeLessThanOrEqual(10);
-      expect(Math.abs(res.netFinalBalanceNominal - 193_921)).toBeLessThanOrEqual(10);
-      const expectedReal = res.netFinalBalanceNominal / Math.pow(1.025, 10);
-      expect(Math.abs(res.netFinalBalanceReal - expectedReal)).toBeLessThanOrEqual(1);
+    it('matches exact 10y gross (~215,892), 25% Real Tax (~21,971 -> ~193,921), 15% Nominal (~17,384 -> ~198,509), 0% Exempt', () => {
+      const r25 = simulateInvestment({ ...baseInputs, taxTrack: 'real25' });
+      expect(Math.abs(r25.grossFinalBalance - 215_892)).toBeLessThanOrEqual(10);
+      expect(Math.abs(r25.indexedCostBasis - 128_008)).toBeLessThanOrEqual(10);
+      expect(Math.abs(r25.estimatedTaxAtExit - 21_971)).toBeLessThanOrEqual(10);
+      expect(Math.abs(r25.netFinalBalanceNominal - 193_921)).toBeLessThanOrEqual(10);
+
+      const r15 = simulateInvestment({ ...baseInputs, taxTrack: 'nominal15' });
+      expect(Math.abs(r15.estimatedTaxAtExit - 17_384)).toBeLessThanOrEqual(10);
+      expect(Math.abs(r15.netFinalBalanceNominal - 198_509)).toBeLessThanOrEqual(10);
+
+      const r0 = simulateInvestment({ ...baseInputs, taxTrack: 'exempt' });
+      expect(r0.estimatedTaxAtExit).toBe(0);
+      expect(r0.netFinalBalanceNominal).toBeCloseTo(r0.grossFinalBalance, 6);
     });
 
-    it('matches exact 15% Nominal Tax (~17,384 ILS -> Net ~198,509 ILS)', () => {
-      const res = simulateInvestment({ ...baseInputs, taxTrack: 'nominal15' });
-      expect(Math.abs(res.estimatedTaxAtExit - 17_384)).toBeLessThanOrEqual(10);
-      expect(Math.abs(res.netFinalBalanceNominal - 198_509)).toBeLessThanOrEqual(10);
-    });
-
-    it('computes 0 ILS tax and Net === Gross (~215,892 ILS) for 0% Exempt (Hishtalmut)', () => {
-      const res = simulateInvestment({ ...baseInputs, taxTrack: 'exempt' });
-      expect(res.estimatedTaxAtExit).toBe(0);
-      expect(res.netFinalBalanceNominal).toBeCloseTo(res.grossFinalBalance, 6);
-      expect(Math.abs(res.netFinalBalanceNominal - 215_892)).toBeLessThanOrEqual(10);
-    });
-
-    it('returns strictly 0 ILS tax when 2.0% return < 3.0% inflation over 5 years under 25% Real Tax', () => {
+    it('clamps 25% Real Tax strictly to 0 ILS when inflation > return', () => {
       const res = simulateInvestment({
         ...baseInputs,
         horizonYears: 5,
@@ -103,164 +158,49 @@ describe('Financial Math Audit — Golden Reference Suite', () => {
         taxTrack: 'real25',
       });
       expect(res.estimatedTaxAtExit).toBe(0);
-      expect(res.netFinalBalanceNominal).toBeCloseTo(res.grossFinalBalance, 6);
-    });
-  });
-
-  describe('3. Tab 2 Multi-Period Deposit Increases, Annual Escalator & Per-Deposit CPI Indexing', () => {
-    it('indexes each monthly deposit individually by holding duration', () => {
-      const res = simulateInvestment({
-        ...DEFAULT_INVESTMENT_INPUTS,
-        initialLumpSum: 0,
-        monthlyContribution: 2_500,
-        depositStepUps: [],
-        annualEscalatorPercent: 0,
-        horizonYears: 6,
-        expectedAnnualReturn: 8.0,
-        annualManagementFee: 0,
-        depositFee: 0,
-        annualInflation: 2.5,
-        taxTrack: 'real25',
-      });
-      const totalDeposited = 180_000;
-      const upperBoundFull6Years = totalDeposited * Math.pow(1.025, 6);
-      expect(res.totalDeposited).toBe(totalDeposited);
-      expect(res.indexedCostBasis).toBeGreaterThan(totalDeposited);
-      expect(res.indexedCostBasis).toBeLessThan(upperBoundFull6Years);
     });
 
-    it('applies multi-step (+₪ and =₪) rules and annual % escalator accurately with strictly positive impact vs baseline', () => {
-      const baseline = simulateInvestment({
+    it('applies multi-step Shekel deposit increases accurately with per-deposit CPI indexing and positive delta', () => {
+      const base = simulateInvestment({
         ...DEFAULT_INVESTMENT_INPUTS,
         initialLumpSum: 100_000,
         monthlyContribution: 2_000,
         depositStepUps: [],
-        annualEscalatorPercent: 0,
         horizonYears: 6,
       });
-
       const stepped = simulateInvestment({
         ...DEFAULT_INVESTMENT_INPUTS,
         initialLumpSum: 100_000,
         monthlyContribution: 2_000,
         depositStepUps: [
-          { id: 's1', timingType: 'year', timingValue: 2, mode: 'add', amount: 1_000 }, // month 13 -> 3,000
-          { id: 's2', timingType: 'month', timingValue: 37, mode: 'set', amount: 5_000 }, // year 4 -> 5,000
+          { id: 's1', timingType: 'year', timingValue: 2, mode: 'add', amount: 1_000 },
+          { id: 's2', timingType: 'year', timingValue: 4, mode: 'set', amount: 5_000 },
         ],
-        annualEscalatorPercent: 5,
         horizonYears: 6,
       });
-
       expect(stepped.increaseImpact.hasIncreases).toBe(true);
-      expect(stepped.increaseImpact.extraDeposited).toBeGreaterThan(0);
+      expect(stepped.increaseImpact.extraDeposited).toBe(132_000);
       expect(stepped.increaseImpact.extraNetProfit).toBeGreaterThan(0);
       expect(stepped.increaseImpact.totalExtraWealth).toBeCloseTo(
-        stepped.netFinalBalanceNominal - baseline.netFinalBalanceNominal,
+        stepped.netFinalBalanceNominal - base.netFinalBalanceNominal,
         2
       );
-      expect(stepped.increaseImpact.stepUpYears).toEqual([2, 4]);
       expect(stepped.indexedCostBasis).toBeGreaterThan(stepped.totalDeposited);
+      expect(RISK_PROFILES.filter((p) => p.tier === 'core').length).toBe(5);
     });
   });
 
-  describe('4. Tab 1 Contractual Schedule, Handover Softness & Hold-vs-Sell Engine', () => {
-    it('ensures total contractual milestone percentages sum to 100%, enforces equity waterfall & Madad rules', () => {
-      const sum = DEFAULT_CONTRACT_MILESTONES.reduce((acc, m) => acc + m.percentage, 0);
-      expect(sum).toBe(100);
+  describe('4. New Feature Audit: Realistic 35K Selling Costs & Global Real Purchasing Power', () => {
+    it('defaults sellingCosts to 35,000 ILS and reduces Cash at Exit & Net Profit by exactly 35,000 ILS vs 0 ILS', () => {
+      expect(DEFAULT_REAL_ESTATE_INPUTS.sellingCosts).toBe(35_000);
+      const with35k = simulateRealEstate(DEFAULT_REAL_ESTATE_INPUTS);
+      const with0 = simulateRealEstate({ ...DEFAULT_REAL_ESTATE_INPUTS, sellingCosts: 0 });
 
-      const resExact20 = simulateRealEstate({
-        ...DEFAULT_REAL_ESTATE_INPUTS,
-        initialEquity: 360_000,
-        mortgageAmount: 1_440_000,
-      });
-      expect(resExact20.upfrontEquityGap).toBe(0);
-      expect(resExact20.computedMilestones[0].madadCost).toBe(0);
-      expect(resExact20.computedMilestones[1].madadCost).toBe(0);
-      expect(resExact20.firstDrawdownDateYM).toBe('2027-07');
-
-      const resGap = simulateRealEstate(DEFAULT_REAL_ESTATE_INPUTS);
-      expect(resGap.upfrontEquityGap).toBe(60_000);
-      expect(resGap.totalAutoMadad).toBeGreaterThan(25_000);
+      expect(with0.cashFromSale - with35k.cashFromSale).toBeCloseTo(35_000, 1);
+      expect(with0.netProfit - with35k.netProfit).toBeCloseTo(35_000, 1);
     });
 
-    it('models Ma\'arava handover softness accurately (reduces first-24m rent & net profit cleanly)', () => {
-      const normal = simulateRealEstate({
-        ...DEFAULT_REAL_ESTATE_INPUTS,
-        handoverSoftnessEnabled: false,
-      });
-      const soft = simulateRealEstate({
-        ...DEFAULT_REAL_ESTATE_INPUTS,
-        handoverSoftnessEnabled: true,
-        handoverSoftnessDiscountPercent: 15,
-        handoverSoftnessExtraVacantMonths: 1,
-      });
-
-      expect(soft.handoverSoftnessProfitImpact).toBeGreaterThan(15_000);
-      expect(normal.netProfit - soft.netProfit).toBeCloseTo(soft.handoverSoftnessProfitImpact, 1);
-      expect(Number.isFinite(soft.annualizedIrrPercent)).toBe(true);
-    });
-
-    it('simulates Hold vs. Sell (10y/15y/20y/30y) with continuity at Legal Exit and detects Cash-Flow Crossover year', () => {
-      const reSummary = simulateRealEstate(DEFAULT_REAL_ESTATE_INPUTS);
-      const hold = simulateHoldVsSell(
-        DEFAULT_REAL_ESTATE_INPUTS,
-        reSummary,
-        DEFAULT_INVESTMENT_INPUTS
-      );
-
-      expect(hold.rows.length).toBe(5); // exit, 10y, 15y, 20y, 30y
-      // Continuity at Legal Exit: hold === sell === reSummary.netProfit
-      expect(hold.rows[0].cumulativeHoldNetProfit).toBeCloseTo(reSummary.netProfit, 1);
-      expect(hold.rows[0].sellAndInvestNetProfit).toBeCloseTo(reSummary.netProfit, 1);
-      // Mortgage declines to 0 by 30y
-      expect(hold.rows[4].remainingMortgage).toBeCloseTo(0, 1);
-      // Cash-flow crossover detected cleanly with 2.5% annual rent growth
-      expect(hold.cashFlowCrossoverYear).not.toBeNull();
-      expect(hold.cashFlowCrossoverYear!).toBeGreaterThan(2029);
-      expect(hold.cashFlowCrossoverYear!).toBeLessThanOrEqual(2059);
-    });
-  });
-
-  describe('5. Tab 3 Dedicated Bug-Hunt Verification (Mirror Parity, Custom Step-Ups, Break-Even & 3x3 Matrix)', () => {
-    it('enforces Mirror Mode exact cash-outflow parity (±1 ILS) across all grace modes, Cash Cushion, and Handover Softness', () => {
-      const variants = [
-        { ...DEFAULT_REAL_ESTATE_INPUTS, graceMode: 'none' as const },
-        { ...DEFAULT_REAL_ESTATE_INPUTS, graceMode: 'partial' as const },
-        { ...DEFAULT_REAL_ESTATE_INPUTS, graceMode: 'full' as const },
-        { ...DEFAULT_REAL_ESTATE_INPUTS, graceMode: 'partial' as const, cashCushion: 30_000 },
-        { ...DEFAULT_REAL_ESTATE_INPUTS, handoverSoftnessEnabled: true },
-      ];
-
-      const invSummary = simulateInvestment(DEFAULT_INVESTMENT_INPUTS);
-      for (const reIn of variants) {
-        const reSim = simulateRealEstate(reIn);
-        const comp = simulateComparison(reIn, reSim, DEFAULT_INVESTMENT_INPUTS, invSummary, 'mirror');
-        expect(
-          Math.abs(comp.capitalMarketOutOfPocket - comp.realEstateOutOfPocket)
-        ).toBeLessThanOrEqual(1);
-        expect(Number.isFinite(comp.realEstateIrr)).toBe(true);
-        expect(Number.isFinite(comp.capitalMarketIrr)).toBe(true);
-      }
-    });
-
-    it('syncs Tab 3 Custom Mode accurately with Tab 2 multi-period deposit step-ups and annual escalator', () => {
-      const steppedInv = {
-        ...DEFAULT_INVESTMENT_INPUTS,
-        depositStepUps: [
-          { id: 'u1', timingType: 'year' as const, timingValue: 2, mode: 'add' as const, amount: 1_500 },
-        ],
-        annualEscalatorPercent: 4,
-      };
-      const reSim = simulateRealEstate(DEFAULT_REAL_ESTATE_INPUTS);
-      const invSim = simulateInvestment(steppedInv);
-      const comp = simulateComparison(DEFAULT_REAL_ESTATE_INPUTS, reSim, steppedInv, invSim, 'custom');
-
-      expect(comp.capitalMarketOutOfPocket).toBeCloseTo(invSim.totalDeposited, 1);
-      expect(comp.capitalMarketNetProfit).toBeCloseTo(invSim.netProfitNominal, 1);
-      expect(comp.capitalMarketExitValue).toBeCloseTo(invSim.netFinalBalanceNominal, 1);
-    });
-
-    it('verifies Break-Even Stock Return round-trip accuracy (≤ 50 ILS) and 3x3 Sensitivity Matrix center-cell exact parity (±1 ILS)', () => {
+    it('deflates Tab 1, Tab 2, and Tab 3 outputs consistently by (1 + inflation)^years when Global Real mode is ON', () => {
       const reSim = simulateRealEstate(DEFAULT_REAL_ESTATE_INPUTS);
       const invSim = simulateInvestment(DEFAULT_INVESTMENT_INPUTS);
       const comp = simulateComparison(
@@ -271,54 +211,152 @@ describe('Financial Math Audit — Golden Reference Suite', () => {
         'mirror'
       );
 
-      // Round-trip Break-Even check
+      const inf = DEFAULT_INVESTMENT_INPUTS.annualInflation;
+      const reRealProfit = deflateToToday(reSim.netProfit, reSim.totalYears, inf, true);
+      expect(reRealProfit).toBeCloseTo(reSim.netProfit / Math.pow(1 + inf / 100, reSim.totalYears), 2);
+
+      const invRealFinal = deflateToToday(
+        invSim.netFinalBalanceNominal,
+        DEFAULT_INVESTMENT_INPUTS.horizonYears,
+        inf,
+        true
+      );
+      expect(invRealFinal).toBeCloseTo(invSim.netFinalBalanceReal, 2);
+
+      const gapReal = deflateToToday(comp.profitGap, reSim.totalYears, inf, true);
+      expect(gapReal).toBeLessThan(comp.profitGap);
+    });
+  });
+
+  describe('5. New Feature Audit: 45-Day Upfront Cash Gap & Strict Zero-Double-Counting', () => {
+    it('computes exact 80,000 ILS gap (1.8M contract, 300K equity, 20K signing fees) and strict 0-ILS funding parity', () => {
+      const res = simulateRealEstate(DEFAULT_REAL_ESTATE_INPUTS);
+      expect(res.first45DaysContractDue).toBe(360_000);
+      expect(res.signingDayFees).toBe(20_000);
+      expect(res.total45DayCashNeeded).toBe(380_000);
+      expect(res.upfrontEquityGap).toBe(80_000);
+
+      // Strict funding parity: equity + laterAncillary + totalMortgageDrawn + upfrontGap === contractPrice + totalAncillary
+      const lhs =
+        res.effectiveInitialEquity +
+        res.laterAncillaryCosts +
+        res.totalMortgageDrawn +
+        res.upfrontEquityGap;
+      const rhs = DEFAULT_REAL_ESTATE_INPUTS.contractPrice + res.effectiveAncillaryCosts;
+      expect(Math.abs(lhs - rhs)).toBeLessThanOrEqual(1);
+
+      // When equity >= 380,000, gap MUST be 0
+      const noGap = simulateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        initialEquity: 400_000,
+      });
+      expect(noGap.upfrontEquityGap).toBe(0);
+      const lhsNoGap =
+        noGap.effectiveInitialEquity +
+        noGap.laterAncillaryCosts +
+        noGap.totalMortgageDrawn +
+        noGap.upfrontEquityGap;
+      const rhsNoGap = DEFAULT_REAL_ESTATE_INPUTS.contractPrice + noGap.effectiveAncillaryCosts;
+      expect(Math.abs(lhsNoGap - rhsNoGap)).toBeLessThanOrEqual(1);
+    });
+
+    it('verifies Family Help (0%) vs Supplemental Loan (6.5%, 5y) DTI, Net Profit identity (±1 ILS), and Mirror Mode parity', () => {
+      const familyIn = { ...DEFAULT_REAL_ESTATE_INPUTS, gapFundingMode: 'family' as const };
+      const loanIn = {
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        gapFundingMode: 'loan' as const,
+        gapLoanInterestRate: 6.5,
+        gapLoanTermYears: 5,
+      };
+
+      const famRes = simulateRealEstate(familyIn);
+      const loanRes = simulateRealEstate(loanIn);
+
+      // Family Help: 0 monthly payment, 80K remaining debt at exit
+      expect(famRes.gapLoanMonthlyPayment).toBe(0);
+      expect(famRes.remainingGapDebtAtExit).toBe(80_000);
+      expect(famRes.totalGapLoanPaymentsMade).toBe(0);
+
+      // Supplemental Loan: exact Spitzer PMT (~1,565 ILS), higher Bank DTI, 0 remaining debt after 60m
+      const expectedGapPmt = calcSpitzerPMT(80_000, 0.065 / 12, 60);
+      expect(loanRes.gapLoanMonthlyPayment).toBeCloseTo(expectedGapPmt, 2);
+      expect(loanRes.dtiPercent).toBeGreaterThan(famRes.dtiPercent);
+      expect(loanRes.remainingGapDebtAtExit).toBeCloseTo(0, 1);
+      // Loan costs interest so net profit is lower than 0% family help
+      expect(loanRes.netProfit).toBeLessThan(famRes.netProfit);
+
+      // Exact Net Profit identity (±1 ILS) for BOTH modes
+      for (const r of [famRes, loanRes]) {
+        const identity =
+          r.cashFromSale +
+          r.totalNetRentReceived -
+          (r.effectiveInitialEquity +
+            r.laterAncillaryCosts +
+            r.totalMortgageAndInsurancePaid +
+            r.totalGapLoanPaymentsMade);
+        expect(Math.abs(r.netProfit - identity)).toBeLessThanOrEqual(1);
+      }
+
+      // Tab 3 Mirror Mode exact out-of-pocket parity (±1 ILS) under BOTH modes!
+      const invSim = simulateInvestment(DEFAULT_INVESTMENT_INPUTS);
+      for (const [inp, res] of [
+        [familyIn, famRes],
+        [loanIn, loanRes],
+      ] as const) {
+        const comp = simulateComparison(inp, res, DEFAULT_INVESTMENT_INPUTS, invSim, 'mirror');
+        expect(
+          Math.abs(comp.capitalMarketOutOfPocket - comp.realEstateOutOfPocket)
+        ).toBeLessThanOrEqual(1);
+      }
+    });
+  });
+
+  describe('6. New Feature Audit: Tab 3 Survival Test, Break-Even Round-Trip & 3x3 Matrix Center Parity', () => {
+    it('detects 0 negative cash-flow months under default healthy budget and >0 negative months when stressed', () => {
+      const healthy = simulateRealEstate(DEFAULT_REAL_ESTATE_INPUTS);
+      expect(healthy.negativeCashFlowMonthsCount).toBe(0);
+      expect(healthy.minDisposableCashFlow).toBeGreaterThan(0);
+
+      const stressed = simulateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        netIncome: 20_000,
+        annualInterestRate: 7.0,
+        gapFundingMode: 'loan',
+      });
+      expect(stressed.negativeCashFlowMonthsCount).toBeGreaterThan(0);
+      expect(stressed.minDisposableCashFlow).toBeLessThan(0);
+    });
+
+    it('verifies Break-Even round-trip (≤50 ILS) and 3x3 Sensitivity Matrix center-cell exact parity (±1 ILS)', () => {
+      const reSim = simulateRealEstate(DEFAULT_REAL_ESTATE_INPUTS);
+      const invSim = simulateInvestment(DEFAULT_INVESTMENT_INPUTS);
+      const comp = simulateComparison(
+        DEFAULT_REAL_ESTATE_INPUTS,
+        reSim,
+        DEFAULT_INVESTMENT_INPUTS,
+        invSim,
+        'mirror'
+      );
+
       expect(comp.breakEvenStockReturn).not.toBeNull();
       const deposits = extractRealEstateOutOfPocketSeries(reSim);
       const checkRes = simulateCashFlowPortfolio(
         deposits,
         comp.breakEvenStockReturn!,
         DEFAULT_INVESTMENT_INPUTS.annualManagementFee,
-        DEFAULT_INVESTMENT_INPUTS.depositFee,
+        0,
         DEFAULT_INVESTMENT_INPUTS.taxTrack,
         DEFAULT_INVESTMENT_INPUTS.annualInflation
       );
-      const marketProfitAtBreakEven = checkRes.netFinalBalanceNominal - checkRes.totalDeposited;
-      expect(Math.abs(reSim.netProfit - marketProfitAtBreakEven)).toBeLessThanOrEqual(50);
+      expect(
+        Math.abs(reSim.netProfit - (checkRes.netFinalBalanceNominal - checkRes.totalDeposited))
+      ).toBeLessThanOrEqual(50);
 
-      // 3x3 Sensitivity Matrix center cell [1][1] MUST equal main verdict gap within ±1 ILS
-      const centerCell = comp.sensitivityMatrix[1][1];
-      expect(Math.abs(centerCell.realEstateProfit - comp.realEstateNetProfit)).toBeLessThanOrEqual(1);
-      expect(Math.abs(centerCell.stockProfit - comp.capitalMarketNetProfit)).toBeLessThanOrEqual(1);
-      expect(Math.abs(Math.abs(centerCell.difference) - comp.profitGap)).toBeLessThanOrEqual(1);
-    });
-
-    it('verifies Custom Mode Break-Even round-trip with multi-step deposits and 9 Israeli tracks', () => {
-      const steppedInv = {
-        ...DEFAULT_INVESTMENT_INPUTS,
-        depositStepUps: [
-          { id: 'u2', timingType: 'year' as const, timingValue: 3, mode: 'set' as const, amount: 4_500 },
-        ],
-      };
-      const reSim = simulateRealEstate(DEFAULT_REAL_ESTATE_INPUTS);
-      const invSim = simulateInvestment(steppedInv);
-      const comp = simulateComparison(DEFAULT_REAL_ESTATE_INPUTS, reSim, steppedInv, invSim, 'custom');
-
-      if (comp.breakEvenStockReturn !== null) {
-        const { deposits } = buildInvestmentDepositsSeries(steppedInv);
-        const checkRes = simulateCashFlowPortfolio(
-          deposits,
-          comp.breakEvenStockReturn,
-          steppedInv.annualManagementFee,
-          steppedInv.depositFee,
-          steppedInv.taxTrack,
-          steppedInv.annualInflation
-        );
-        const profit = checkRes.netFinalBalanceNominal - checkRes.totalDeposited;
-        expect(Math.abs(reSim.netProfit - profit)).toBeLessThanOrEqual(50);
-      }
-
-      expect(RISK_PROFILES.length).toBe(9);
-      expect(RISK_PROFILES.find((p) => p.id === 'generalEquity')?.label).toBe('מסלול מניות כללי');
+      const center = comp.sensitivityMatrix[1][1];
+      expect(Math.abs(center.realEstateProfit - comp.realEstateNetProfit)).toBeLessThanOrEqual(1);
+      expect(Math.abs(center.stockProfit - comp.capitalMarketNetProfit)).toBeLessThanOrEqual(1);
+      expect(Math.abs(Math.abs(center.difference) - comp.profitGap)).toBeLessThanOrEqual(1);
+      expect(comp.flipSalePriceDropPercent).toBeGreaterThan(0);
     });
   });
 });

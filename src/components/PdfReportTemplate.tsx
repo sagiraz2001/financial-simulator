@@ -8,6 +8,7 @@ import {
   SimulatorState,
 } from '../types/simulator';
 import {
+  deflateToToday,
   formatCompactILS,
   formatDateHebrew,
   formatHebrewMonthYear,
@@ -145,11 +146,9 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
         : 'תיקו פיננסי בין המסלולים';
 
   const graceLabel =
-    state.realEstate.graceMode === 'none'
-      ? 'ללא גרייס'
-      : state.realEstate.graceMode === 'partial'
-        ? 'גרייס חלקי'
-        : 'גרייס מלא';
+    state.realEstate.graceMode === 'none' ? 'ללא גרייס' : 'גרייס חלקי';
+  const defl = (val: number, yrs = reSummary.totalYears) =>
+    deflateToToday(val, yrs, state.investment.annualInflation, state.showRealValues);
 
   const riskLabel =
     RISK_PROFILES.find((p) => p.id === state.investment.riskProfile)?.label ?? 'מותאם אישית';
@@ -193,19 +192,25 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
           <div className="rounded-xl bg-indigo-900 text-white p-5 flex items-center justify-between gap-4">
             <div>
               <div className="text-xs text-indigo-200 font-semibold">
-                שורה תחתונה ({comparison.mode === 'mirror' ? 'השוואה הוגנת שקל מול שקל' : 'השוואה חופשית'}) • אופק עד {reSummary.exitDateLabel}
+                סיכום להחלטה ({comparison.mode === 'mirror' ? 'שקל מול שקל' : 'חופשית'}) • {state.showRealValues ? 'כוח קנייה 2026 (ריאלי)' : 'ערכים נומינליים'} • עד {reSummary.exitDateLabel}
               </div>
               <div className="text-xl font-extrabold mt-1">{winnerLabel}</div>
               <div className="text-sm text-indigo-100 mt-1 tabular-nums">
-                פער ברווח הנקי: <strong>{formatILS(comparison.profitGap)}</strong>
+                פער ברווח הנקי: <strong>{formatILS(defl(comparison.profitGap))}</strong> | הישרדות:{' '}
+                {reSummary.negativeCashFlowMonthsCount === 0
+                  ? '0 חודשים שליליים'
+                  : `${reSummary.negativeCashFlowMonthsCount} חודשים במינוס`}
+                {reSummary.upfrontEquityGap > 0
+                  ? ` | גישור 45 יום: ${formatCompactILS(reSummary.upfrontEquityGap)} (${reSummary.gapFundingMode === 'family' ? 'משפחה' : 'הלוואה'})`
+                  : ''}
               </div>
             </div>
             {comparison.breakEvenStockReturn !== null && (
               <div className="bg-white/10 rounded-lg px-4 py-2.5 text-xs text-right max-w-xs">
-                <div className="font-bold text-amber-300">נקודת איזון (Break-Even)</div>
+                <div className="font-bold text-amber-300">נקודת היפוך</div>
                 <div className="mt-1 tabular-nums">
-                  שוק ההון יצטרך תשואה שנתית של{' '}
-                  <strong>{formatPercent(comparison.breakEvenStockReturn)}</strong> כדי להשתוות לדירה.
+                  שוק ההון צריך <strong>{formatPercent(comparison.breakEvenStockReturn)}</strong> לשנה, או ירידה של{' '}
+                  <strong>{formatPercent(comparison.flipSalePriceDropPercent)}-</strong> במחיר הדירה.
                 </div>
               </div>
             )}

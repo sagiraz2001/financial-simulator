@@ -28,6 +28,7 @@ import { MethodologyDrawer } from './MethodologyDrawer';
 interface InvestmentTabProps {
   inputs: InvestmentInputs;
   summary: InvestmentSummary;
+  showRealValues: boolean;
   onChange: (updated: InvestmentInputs) => void;
   chartsSectionRef?: React.RefObject<HTMLDivElement | null>;
 }
@@ -37,13 +38,17 @@ type InvChartView = 'growth' | 'risk' | 'table';
 export const InvestmentTab: React.FC<InvestmentTabProps> = ({
   inputs,
   summary,
+  showRealValues,
   onChange,
   chartsSectionRef,
 }) => {
   const [chartView, setChartView] = useState<InvChartView>('growth');
   const [hoveredTrackId, setHoveredTrackId] = useState<RiskProfileId | null>(null);
 
+  const coreTracks = RISK_PROFILES.filter((p) => p.tier === 'core');
+  const secondaryTracks = RISK_PROFILES.filter((p) => p.tier === 'secondary');
   const activePreset = RISK_PROFILES.find((p) => p.id === inputs.riskProfile);
+  const isSecondaryActive = secondaryTracks.some((p) => p.id === inputs.riskProfile);
   const stepUps = inputs.depositStepUps ?? [];
 
   const update = <K extends keyof InvestmentInputs>(key: K, val: InvestmentInputs[K]) => {
@@ -101,10 +106,10 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
     }
   };
 
-  const displayNetFinal = inputs.showRealValues
+  const displayNetFinal = showRealValues
     ? summary.netFinalBalanceReal
     : summary.netFinalBalanceNominal;
-  const displayNetProfit = inputs.showRealValues
+  const displayNetProfit = showRealValues
     ? summary.netProfitReal
     : summary.netProfitNominal;
 
@@ -116,8 +121,8 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
         : 'פטור ממס';
 
   const growthChartData = summary.years.map((y) => {
-    const netVal = inputs.showRealValues ? y.netBalanceReal : y.netBalanceNominal;
-    const deposits = inputs.showRealValues
+    const netVal = showRealValues ? y.netBalanceReal : y.netBalanceNominal;
+    const deposits = showRealValues
       ? y.cumulativeDeposited / Math.pow(1 + inputs.annualInflation / 100, y.year)
       : y.cumulativeDeposited;
     const profit = Math.max(0, netVal - deposits);
@@ -134,11 +139,11 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
   const riskFanData = summary.years.map((y) => ({
     year: `שנה ${y.year}`,
     pessimistic: Math.round(
-      inputs.showRealValues ? y.pessimisticNetReal : y.pessimisticNetNominal
+      showRealValues ? y.pessimisticNetReal : y.pessimisticNetNominal
     ),
-    average: Math.round(inputs.showRealValues ? y.netBalanceReal : y.netBalanceNominal),
+    average: Math.round(showRealValues ? y.netBalanceReal : y.netBalanceNominal),
     optimistic: Math.round(
-      inputs.showRealValues ? y.optimisticNetReal : y.optimisticNetNominal
+      showRealValues ? y.optimisticNetReal : y.optimisticNetNominal
     ),
   }));
 
@@ -147,13 +152,13 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* RIGHT COLUMN: Controls (40%) */}
+        {/* RIGHT COLUMN: Streamlined Controls (40%) */}
         <div className="lg:col-span-5 space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5 space-y-5">
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
               <div>
                 <h2 className="text-base font-bold text-slate-900">תוכנית חיסכון והשקעה</h2>
-                <p className="text-xs text-slate-500">מסלולי השקעה ישראליים (גמל-נט נוב׳ 2026)</p>
+                <p className="text-xs text-slate-500">בנצ׳מרק ישראל (גמל-נט נוב׳ 2026)</p>
               </div>
               {inputs.riskProfile === 'custom' && (
                 <span className="px-2.5 py-0.5 text-[11px] font-semibold rounded-full bg-indigo-50 text-indigo-700">
@@ -173,7 +178,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
             />
 
             <SliderInput
-              label="הפקדה חודשית התחלתית"
+              label="הפקדה חודשית"
               value={inputs.monthlyContribution}
               onChange={(v) => update('monthlyContribution', v)}
               min={0}
@@ -182,11 +187,11 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
               unit="₪"
             />
 
-            {/* Part 1: Flexible Multi-Period Deposit Increases & Annual Escalator */}
-            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-3">
+            {/* Simplified Shekel-Only Scheduled Deposit Step-Ups */}
+            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-800">
-                  מדרגות הגדלת הפקדה חודשית
+                  מדרגות הגדלת הפקדה בשקלים
                 </span>
                 <button
                   type="button"
@@ -194,7 +199,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                   className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>הוסף הגדלת הפקדה עתידית</span>
+                  <span>הוסף הגדלת הפקדה</span>
                 </button>
               </div>
 
@@ -224,7 +229,11 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                           <input
                             type="number"
                             min={1}
-                            max={rule.timingType === 'year' ? inputs.horizonYears : inputs.horizonYears * 12}
+                            max={
+                              rule.timingType === 'year'
+                                ? inputs.horizonYears
+                                : inputs.horizonYears * 12
+                            }
                             value={rule.timingValue}
                             onChange={(e) =>
                               updateStepUpRule(rule.id, {
@@ -310,18 +319,6 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                   ))}
                 </div>
               )}
-
-              <SliderInput
-                label="הגדלה שנתית אוטומטית באחוזים"
-                value={inputs.annualEscalatorPercent}
-                onChange={(v) => update('annualEscalatorPercent', v)}
-                min={0}
-                max={10}
-                step={0.5}
-                unit="%"
-                compact
-                tooltip="מגדיל אוטומטית את ההפקדה החודשית בכל 12 חודשים (למשל בהתאמה לעליית שכר)."
-              />
             </div>
 
             <div className="space-y-2">
@@ -352,14 +349,14 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
               </div>
             </div>
 
-            {/* 9 Israeli Investment Tracks Selector */}
-            <div className="space-y-2 pt-2 border-t border-slate-100">
+            {/* Streamlined 5 Core Track Cards + Secondary Dropdown */}
+            <div className="space-y-2.5 pt-2 border-t border-slate-100">
               <label className="text-[13px] sm:text-sm font-semibold text-slate-700 block">
-                מסלול השקעה (בנצ׳מרק ישראל, דצמ׳ 2026)
+                מסלול השקעה
               </label>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {RISK_PROFILES.map((profile) => {
+                {coreTracks.map((profile) => {
                   const active = inputs.riskProfile === profile.id;
                   const isCustom = profile.id === 'custom';
                   return (
@@ -383,7 +380,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                         </div>
                         <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
                           {isCustom
-                            ? 'עריכה חופשית של תשואה, עמלות ומס'
+                            ? 'עריכה חופשית של תשואה, ד"נ ומס'
                             : `${profile.returnRate}% לשנה • ד"נ ${profile.managementFee}%`}
                         </div>
                       </button>
@@ -413,6 +410,29 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 })}
               </div>
 
+              {/* Compact Secondary Tracks Dropdown */}
+              <select
+                aria-label="מסלולים נוספים"
+                value={isSecondaryActive ? inputs.riskProfile : ''}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    selectRiskProfile(e.target.value as RiskProfileId);
+                  }
+                }}
+                className={`w-full text-xs font-semibold rounded-xl border px-3 py-2 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/25 ${
+                  isSecondaryActive
+                    ? 'bg-indigo-50/75 border-indigo-400 text-indigo-900'
+                    : 'bg-slate-50/70 border-slate-200 text-slate-600'
+                }`}
+              >
+                <option value="">מסלולים נוספים (אג&quot;ח / הלכה / נאסד&quot;ק)...</option>
+                {secondaryTracks.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label} — {t.returnRate}% לשנה (ד&quot;נ {t.managementFee}%)
+                  </option>
+                ))}
+              </select>
+
               {activePreset?.taxNote && (
                 <div className="flex items-start gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] text-slate-700 leading-relaxed">
                   <Info className="w-3.5 h-3.5 text-indigo-600 shrink-0 mt-0.5" />
@@ -432,10 +452,10 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
             />
           </div>
 
-          {/* Closed Accordion by Default: Tax, Inflation, Fees */}
+          {/* Closed Accordion: Tax, Inflation & Annual Management Fee Only */}
           <AccordionSection
             title="הגדרות מס, אינפלציה ודמי ניהול"
-            subtitle="מס רווחי הון, עמלות ותצוגה ריאלית"
+            subtitle="מס רווחי הון, דמי ניהול מצבירה ואינפלציה"
             icon={<Landmark className="w-4 h-4" />}
             defaultOpen={false}
             summaryPill={`${taxShortLabel} | ${inputs.annualManagementFee}% דמי ניהול`}
@@ -480,17 +500,6 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
             />
 
             <SliderInput
-              label="דמי ניהול מהפקדה"
-              value={inputs.depositFee}
-              onChange={(v) => update('depositFee', v)}
-              min={0}
-              max={4}
-              step={0.1}
-              unit="%"
-              compact
-            />
-
-            <SliderInput
               label="אינפלציה שנתית משוערת"
               value={inputs.annualInflation}
               onChange={(v) => update('annualInflation', v)}
@@ -511,32 +520,6 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
               unit="%"
               compact
             />
-
-            <div className="pt-1">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                תצוגת ערכים
-              </label>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => update('showRealValues', false)}
-                  className={`py-1.5 text-xs font-semibold rounded-lg transition-all ${
-                    !inputs.showRealValues ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600'
-                  }`}
-                >
-                  ערכים נומינליים
-                </button>
-                <button
-                  type="button"
-                  onClick={() => update('showRealValues', true)}
-                  className={`py-1.5 text-xs font-semibold rounded-lg transition-all ${
-                    inputs.showRealValues ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600'
-                  }`}
-                >
-                  כוח קנייה ריאלי
-                </button>
-              </div>
-            </div>
           </AccordionSection>
         </div>
 
@@ -545,7 +528,6 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
           ref={chartsSectionRef}
           className="lg:col-span-7 space-y-5 lg:sticky lg:top-20"
         >
-          {/* TIER 1: Hero Card + Live Deposit Increase Impact Insight */}
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-6 space-y-3.5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -562,9 +544,9 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 </p>
               </div>
               <span className="px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 tabular-nums">
-                {inputs.showRealValues
+                {showRealValues
                   ? `נומינלי: ${formatCompactILS(summary.netFinalBalanceNominal)}`
-                  : `ריאלי: ${formatCompactILS(summary.netFinalBalanceReal)}`}
+                  : `ריאלי 2026: ${formatCompactILS(summary.netFinalBalanceReal)}`}
               </span>
             </div>
 
@@ -582,7 +564,6 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
             )}
           </div>
 
-          {/* TIER 2: 3 Compact Secondary Metrics */}
           <div className="grid grid-cols-3 gap-3">
             <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
               <div className="text-xs text-slate-500 font-medium">סה&quot;כ הפקדות</div>
@@ -606,7 +587,6 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
             </div>
           </div>
 
-          {/* Visualization Card */}
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-5 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
