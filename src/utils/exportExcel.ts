@@ -6,7 +6,7 @@ import {
   RISK_PROFILES,
   SimulatorState,
 } from '../types/simulator';
-import { formatDateHebrew, formatDateISO } from './formatters';
+import { formatDateHebrew, formatDateISO, formatHebrewMonthYear } from './formatters';
 
 const CURRENCY_FMT = '#,##0" ₪"';
 const PERCENT_FMT = '0.0%';
@@ -74,7 +74,7 @@ function autoFitColumns(ws: ExcelJS.Worksheet, minWidth = 14, maxWidth = 34) {
   ws.columns.forEach((col) => {
     let maxLen = minWidth;
     col.eachCell?.({ includeEmpty: false }, (cell) => {
-      if (Number(cell.row) <= 2) return; // skip merged banner
+      if (Number(cell.row) <= 2) return;
       const val = cell.value;
       const str = val === null || val === undefined ? '' : String(val);
       const len = str.length + 5;
@@ -133,6 +133,9 @@ export async function exportSimulationToExcel(
       state.realEstate.ancillaryBreakdown.legalAdvisorCost +
       state.realEstate.ancillaryBreakdown.acEquipmentCost
     : state.realEstate.ancillaryCosts;
+
+  const lotteryLabel = formatHebrewMonthYear(state.realEstate.lotteryDate, false);
+  const drawdownLabel = formatHebrewMonthYear(state.realEstate.firstDrawdownDate, false);
 
   // =========================================================================
   // SHEET 1: סיכום והשוואה
@@ -193,18 +196,25 @@ export async function exportSimulationToExcel(
       PERCENT_FMT,
     ],
     [
-      'מס משוער ביציאה',
-      Math.round(comparison.realEstateTax),
-      Math.round(comparison.capitalMarketTax),
-      state.realEstate.capitalGainsTaxExempt ? 'נדל"ן בפטור מס שבח' : 'כולל מס שבח 25%',
+      'מחיר איזון לרווח 0 ₪ (נדל"ן)',
+      Math.round(reSummary.breakEvenSalePrice),
+      '-',
+      `מרווח ביטחון (הצפת שכונה): ${reSummary.safetyMarginPercent.toFixed(1)}%`,
       CURRENCY_FMT,
     ],
     [
       'יחס החזר בנקאי (DTI)',
       reSummary.dtiPercent / 100,
       '-',
-      reSummary.dtiPercent > 40 ? 'חורג ממגבלת בנק ישראל (>40%)' : 'בטווח המותר',
+      `לפי הכנסה מוכרת ${Math.round(reSummary.effectiveBankIncome).toLocaleString('he-IL')} ₪ | בפועל: ${reSummary.actualDtiPercent.toFixed(1)}%`,
       PERCENT_FMT,
+    ],
+    [
+      'מס משוער ביציאה',
+      Math.round(comparison.realEstateTax),
+      Math.round(comparison.capitalMarketTax),
+      state.realEstate.capitalGainsTaxExempt ? 'נדל"ן בפטור מס שבח' : 'כולל מס שבח 25%',
+      CURRENCY_FMT,
     ],
   ];
 
@@ -236,14 +246,14 @@ export async function exportSimulationToExcel(
   styleHeaderRow(hAssump);
 
   const assumptionRows: [string, number | string, string | undefined, string, number | string, string | undefined][] = [
-    ['מחיר חוזה', state.realEstate.contractPrice, CURRENCY_FMT, 'הון התחלתי (טאב 2)', state.investment.initialLumpSum, CURRENCY_FMT],
-    ['שווי שוק נוכחי', state.realEstate.marketValue, CURRENCY_FMT, 'הפקדה חודשית (טאב 2)', state.investment.monthlyContribution, CURRENCY_FMT],
-    ['הון עצמי', state.realEstate.initialEquity, CURRENCY_FMT, 'אופק השקעה (שנים)', state.investment.horizonYears, undefined],
-    ['סכום משכנתא', state.realEstate.mortgageAmount, CURRENCY_FMT, 'פרופיל סיכון', riskLabel, undefined],
-    ['ריבית שנתית משוקללת', state.realEstate.annualInterestRate / 100, PERCENT_FMT, 'תשואה שנתית צפויה', state.investment.expectedAnnualReturn / 100, PERCENT_FMT],
-    ['מסלול גרייס', graceLabel, undefined, 'דמי ניהול מצבירה', state.investment.annualManagementFee / 100, PERCENT_FMT],
-    ['תקופת בנייה / השכרה (חודשים)', `${state.realEstate.constructionMonths} / ${state.realEstate.rentalMonths}`, undefined, 'מסלול מיסוי', taxLabel, undefined],
-    ['עליית ערך שנתית מגולמת', reSummary.impliedAnnualAppreciation / 100, PERCENT_FMT, 'אינפלציה שנתית משוערת', state.investment.annualInflation / 100, PERCENT_FMT],
+    ['תאריך זכייה בהגרלה', lotteryLabel, undefined, 'הון התחלתי (טאב 2)', state.investment.initialLumpSum, CURRENCY_FMT],
+    ['תאריך משיכה ראשונה', drawdownLabel, undefined, 'הפקדה חודשית (טאב 2)', state.investment.monthlyContribution, CURRENCY_FMT],
+    ['מועד מכירה חוקי / יעד', reSummary.exitDateLabel, undefined, 'אופק השקעה (שנים)', state.investment.horizonYears, undefined],
+    ['מחיר חוזה / שווי שוק', `${state.realEstate.contractPrice.toLocaleString('he-IL')} / ${state.realEstate.marketValue.toLocaleString('he-IL')} ₪`, undefined, 'פרופיל סיכון', riskLabel, undefined],
+    ['משכנתא אפקטיבית (כולל כרית)', reSummary.effectiveMortgageAmount, CURRENCY_FMT, 'תשואה שנתית צפויה', state.investment.expectedAnnualReturn / 100, PERCENT_FMT],
+    ['כרית מזומן נזילה', state.realEstate.cashCushion, CURRENCY_FMT, 'דמי ניהול מצבירה', state.investment.annualManagementFee / 100, PERCENT_FMT],
+    ['הכנסה בפועל / מוכרת לבנק', `${state.realEstate.netIncome.toLocaleString('he-IL')} / ${reSummary.effectiveBankIncome.toLocaleString('he-IL')} ₪`, undefined, 'מסלול מיסוי', taxLabel, undefined],
+    ['ריבית שנתית / מסלול גרייס', `${state.realEstate.annualInterestRate}% (${graceLabel})`, undefined, 'אינפלציה שנתית משוערת', state.investment.annualInflation / 100, PERCENT_FMT],
   ];
 
   assumptionRows.forEach((r, idx) => {
@@ -266,31 +276,33 @@ export async function exportSimulationToExcel(
   styleBanner(
     ws2,
     'ניתוח עסקת הנדל"ן והמשכנתא — לוח תזרים חודשי מלא',
-    `תרחיש: ${scenarioName} | תאריך: ${dateHebrew} | מסלול: ${graceLabel}`,
-    12
+    `תרחיש: ${scenarioName} | זכייה: ${lotteryLabel} | משיכה ראשונה: ${drawdownLabel} | מכירה: ${reSummary.exitDateLabel}`,
+    13
   );
 
   ws2.addRow([]);
-  const hAcc = ws2.addRow(['סיכום מאזן העסקה', 'סכום (₪)']);
+  const hAcc = ws2.addRow(['סיכום מאזן העסקה', 'סכום / ערך']);
   styleHeaderRow(hAcc);
 
-  const accRows: [string, number][] = [
-    ['מחיר מכירה צפוי', Math.round(reSummary.expectedSalePrice)],
-    ['יתרת משכנתא לסילוק במכירה', -Math.round(reSummary.remainingBalanceAtExit)],
-    ['עלויות מכירה ומס שבח', -Math.round(state.realEstate.sellingCosts + reSummary.capitalGainsTax)],
-    ['מזומן נקי ביד במכירה', Math.round(reSummary.cashFromSale)],
-    ['הון עצמי התחלתי', -Math.round(state.realEstate.initialEquity)],
-    ['עלויות נלוות (מדד, עו"ד, מזגנים)', -Math.round(effectiveAncillary)],
-    ['תשלומי משכנתא וביטוח בבנייה', -Math.round(reSummary.totalConstructionMortgagePaid + reSummary.totalConstructionInsurance)],
-    ['פער שכירות מצטבר בהשכרה', Math.round(reSummary.totalRentalNetGap)],
-    ['רווח נקי כולל', Math.round(reSummary.netProfit)],
+  const accRows: [string, number, string][] = [
+    ['מחיר מכירה צפוי', Math.round(reSummary.expectedSalePrice), CURRENCY_FMT],
+    ['יתרת משכנתא לסילוק במכירה', -Math.round(reSummary.remainingBalanceAtExit), CURRENCY_FMT],
+    ['עלויות מכירה ומס שבח', -Math.round(state.realEstate.sellingCosts + reSummary.capitalGainsTax), CURRENCY_FMT],
+    ['מזומן נקי ביד במכירה', Math.round(reSummary.cashFromSale), CURRENCY_FMT],
+    ['הון עצמי נטו מהכיס (לאחר כרית)', -Math.round(reSummary.effectiveInitialEquity), CURRENCY_FMT],
+    ['עלויות נלוות (מדד, עו"ד, מזגנים)', -Math.round(effectiveAncillary), CURRENCY_FMT],
+    ['תשלומי משכנתא וביטוח בבנייה', -Math.round(reSummary.totalConstructionMortgagePaid + reSummary.totalConstructionInsurance), CURRENCY_FMT],
+    ['פער שכירות מצטבר בהשכרה', Math.round(reSummary.totalRentalNetGap), CURRENCY_FMT],
+    ['רווח נקי כולל', Math.round(reSummary.netProfit), CURRENCY_FMT],
+    ['מחיר איזון לרווח 0 ₪', Math.round(reSummary.breakEvenSalePrice), CURRENCY_FMT],
+    ['מרווח ביטחון (הצפת שכונה)', reSummary.safetyMarginPercent / 100, PERCENT_FMT],
   ];
 
   accRows.forEach((r, idx) => {
-    const row = ws2.addRow(r);
-    const isTotal = idx === accRows.length - 1;
+    const row = ws2.addRow([r[0], r[1]]);
+    const isTotal = idx === 8;
     styleDataCell(row.getCell(1), idx % 2 === 1, undefined, isTotal || idx === 3);
-    styleDataCell(row.getCell(2), idx % 2 === 1, CURRENCY_FMT, isTotal || idx === 3);
+    styleDataCell(row.getCell(2), idx % 2 === 1, r[2], isTotal || idx === 3);
     if (isTotal) {
       row.getCell(1).fill = TOTAL_FILL;
       row.getCell(2).fill = TOTAL_FILL;
@@ -300,6 +312,7 @@ export async function exportSimulationToExcel(
   ws2.addRow([]);
   const hSched = ws2.addRow([
     'חודש',
+    'תאריך',
     'שלב',
     'משכנתא משוכה מצטברת',
     'תשלום ריבית',
@@ -317,6 +330,7 @@ export async function exportSimulationToExcel(
   reSummary.rows.forEach((m, idx) => {
     const row = ws2.addRow([
       m.month,
+      m.dateFullLabel,
       m.phase === 'construction' ? 'בנייה' : 'השכרה',
       Math.round(m.cumulativeDrawn),
       Math.round(m.interestPaid),
@@ -330,7 +344,7 @@ export async function exportSimulationToExcel(
       Math.round(m.remainingBalance),
     ]);
     row.eachCell((cell, colNum) => {
-      styleDataCell(cell, idx % 2 === 1, colNum >= 3 ? CURRENCY_FMT : undefined);
+      styleDataCell(cell, idx % 2 === 1, colNum >= 4 ? CURRENCY_FMT : undefined);
     });
   });
 
@@ -395,8 +409,8 @@ export async function exportSimulationToExcel(
   styleBanner(
     ws4,
     'השוואה ראש-בראש — ציר זמן ומטריצת רגישות (3×3)',
-    `תרחיש: ${scenarioName} | תאריך: ${dateHebrew}`,
-    5
+    `תרחיש: ${scenarioName} | תאריך הפקה: ${dateHebrew}`,
+    6
   );
 
   ws4.addRow([]);
@@ -422,6 +436,7 @@ export async function exportSimulationToExcel(
   ws4.addRow([]);
   const hTime = ws4.addRow([
     'חודש',
+    'תאריך',
     'רווח נקי נדל"ן',
     'רווח נקי שוק ההון',
     'פער (נדל"ן פחות שוק ההון)',
@@ -433,19 +448,19 @@ export async function exportSimulationToExcel(
     const diff = pt.realEstateNetProfit - pt.capitalMarketNetProfit;
     const row = ws4.addRow([
       pt.month,
+      pt.yearLabel,
       pt.realEstateNetProfit,
       pt.capitalMarketNetProfit,
       diff,
       diff > 100 ? 'נדל"ן' : diff < -100 ? 'שוק ההון' : 'תיקו',
     ]);
     row.eachCell((cell, colNum) => {
-      styleDataCell(cell, idx % 2 === 1, colNum >= 2 && colNum <= 4 ? CURRENCY_FMT : undefined);
+      styleDataCell(cell, idx % 2 === 1, colNum >= 3 && colNum <= 5 ? CURRENCY_FMT : undefined);
     });
   });
 
-  autoFitColumns(ws4, 16, 28);
+  autoFitColumns(ws4, 15, 28);
 
-  // Trigger Client-Side Blob Download
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

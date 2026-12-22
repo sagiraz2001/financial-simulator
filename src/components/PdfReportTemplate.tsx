@@ -6,7 +6,13 @@ import {
   RISK_PROFILES,
   SimulatorState,
 } from '../types/simulator';
-import { formatCompactILS, formatDateHebrew, formatILS, formatPercent } from '../utils/formatters';
+import {
+  formatCompactILS,
+  formatDateHebrew,
+  formatHebrewMonthYear,
+  formatILS,
+  formatPercent,
+} from '../utils/formatters';
 
 interface PdfReportTemplateProps {
   state: SimulatorState;
@@ -17,17 +23,16 @@ interface PdfReportTemplateProps {
   containerRef: React.RefObject<HTMLDivElement | null>;
 }
 
-/**
- * Lightweight deterministic inline SVG area chart for PDF capture (zero animation delay).
- */
-const SimpleCashFlowSvg: React.FC<{ data: { month: number; val: number }[] }> = ({ data }) => {
+const SimpleCashFlowSvg: React.FC<{
+  data: { label: string; val: number }[];
+}> = ({ data }) => {
   if (data.length < 2) return null;
   const w = 680;
-  const h = 165;
+  const h = 155;
   const padL = 56;
   const padR = 16;
   const padT = 14;
-  const padB = 26;
+  const padB = 24;
 
   const vals = data.map((d) => d.val);
   const minVal = Math.min(0, ...vals);
@@ -59,10 +64,10 @@ const SimpleCashFlowSvg: React.FC<{ data: { month: number; val: number }[] }> = 
         {formatCompactILS(minVal)}
       </text>
       <text x={padL} y={h - 6} textAnchor="start" fontSize="9" fill="#64748B">
-        חודש 1
+        {data[0].label}
       </text>
       <text x={w - padR} y={h - 6} textAnchor="end" fontSize="9" fill="#64748B">
-        חודש {data[data.length - 1].month}
+        {data[data.length - 1].label}
       </text>
     </svg>
   );
@@ -73,15 +78,17 @@ const SimpleGrowthSvg: React.FC<{
 }> = ({ years }) => {
   if (years.length === 0) return null;
   const w = 680;
-  const h = 165;
+  const h = 160;
   const padL = 56;
   const padR = 16;
   const padT = 14;
-  const padB = 26;
+  const padB = 24;
 
   const maxVal = Math.max(1000, ...years.map((d) => Math.max(d.deposits, d.net)));
   const x = (i: number) =>
-    years.length === 1 ? padL + (w - padL - padR) / 2 : padL + (i / (years.length - 1)) * (w - padL - padR);
+    years.length === 1
+      ? padL + (w - padL - padR) / 2
+      : padL + (i / (years.length - 1)) * (w - padL - padR);
   const y = (v: number) => padT + ((maxVal - v) / maxVal) * (h - padT - padB);
   const baseY = h - padB;
 
@@ -150,6 +157,9 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
       state.realEstate.ancillaryBreakdown.acEquipmentCost
     : state.realEstate.ancillaryCosts;
 
+  const lotteryLabel = formatHebrewMonthYear(state.realEstate.lotteryDate, false);
+  const drawdownLabel = formatHebrewMonthYear(state.realEstate.firstDrawdownDate, false);
+
   const pageClass =
     'pdf-page-break bg-white text-slate-900 p-8 flex flex-col justify-between box-border';
   const pageStyle: React.CSSProperties = {
@@ -168,7 +178,6 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
       {/* ==================== PAGE 1: EXECUTIVE SUMMARY & COMPARISON ==================== */}
       <section data-pdf-page="1" className={pageClass} style={pageStyle}>
         <div className="space-y-5">
-          {/* Header */}
           <div className="border-b-2 border-indigo-600 pb-4 flex items-end justify-between">
             <div>
               <div className="text-xs font-bold text-indigo-600">דוח סימולציה פיננסית אישי</div>
@@ -182,10 +191,11 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
             </div>
           </div>
 
-          {/* Winner Banner */}
           <div className="rounded-xl bg-indigo-900 text-white p-5 flex items-center justify-between gap-4">
             <div>
-              <div className="text-xs text-indigo-200 font-semibold">שורה תחתונה ({comparison.mode === 'mirror' ? 'השוואה הוגנת שקל מול שקל' : 'השוואה חופשית'})</div>
+              <div className="text-xs text-indigo-200 font-semibold">
+                שורה תחתונה ({comparison.mode === 'mirror' ? 'השוואה הוגנת שקל מול שקל' : 'השוואה חופשית'}) • אופק עד {reSummary.exitDateLabel}
+              </div>
               <div className="text-xl font-extrabold mt-1">{winnerLabel}</div>
               <div className="text-sm text-indigo-100 mt-1 tabular-nums">
                 פער ברווח הנקי: <strong>{formatILS(comparison.profitGap)}</strong>
@@ -202,7 +212,28 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
             )}
           </div>
 
-          {/* Comparison Table */}
+          {/* Real Timeline Milestones & Safety Margin Strip */}
+          <div className="grid grid-cols-4 gap-2 text-xs text-center tabular-nums">
+            <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+              <div className="text-[10px] text-slate-500">זכייה בהגרלה</div>
+              <div className="font-bold text-slate-900 mt-0.5">{lotteryLabel}</div>
+            </div>
+            <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+              <div className="text-[10px] text-slate-500">משיכה ראשונה / מפתח</div>
+              <div className="font-bold text-slate-900 mt-0.5">{drawdownLabel} / {reSummary.keyHandoverDateLabel}</div>
+            </div>
+            <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+              <div className="text-[10px] text-slate-500">מועד מכירה</div>
+              <div className="font-bold text-indigo-800 mt-0.5">{reSummary.exitDateLabel}</div>
+            </div>
+            <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
+              <div className="text-[10px] text-emerald-700">מרווח ביטחון (איזון)</div>
+              <div className="font-bold text-emerald-900 mt-0.5">
+                {formatPercent(reSummary.safetyMarginPercent)} ({formatCompactILS(reSummary.breakEvenSalePrice)})
+              </div>
+            </div>
+          </div>
+
           <div>
             <h2 className="text-sm font-extrabold text-slate-900 mb-2">השוואה ראש-בראש</h2>
             <table className="w-full text-xs text-right border-collapse border border-slate-200 tabular-nums">
@@ -243,7 +274,6 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
             </table>
           </div>
 
-          {/* 3x3 Sensitivity Matrix */}
           <div>
             <h2 className="text-sm font-extrabold text-slate-900 mb-2">
               מטריצת רגישות (3×3) — עליית ערך נדל&quot;ן מול תשואת שוק ההון
@@ -299,11 +329,10 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
               ניתוח עסקת הנדל&quot;ן והמשכנתא (דירה בהנחה)
             </h1>
             <span className="text-xs text-slate-500">
-              סה&quot;כ תקופה: {summaryYearsLabel(reSummary.totalYears)} | מסלול: {graceLabel}
+              {drawdownLabel} – {reSummary.exitDateLabel} ({reSummary.totalYears.toFixed(1)} שנים) | {graceLabel}
             </span>
           </div>
 
-          {/* 5 KPIs */}
           <div className="grid grid-cols-5 gap-2 text-center tabular-nums">
             <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
               <div className="text-[10px] text-slate-600">רווח נקי</div>
@@ -318,52 +347,53 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
               <div className="text-sm font-extrabold text-indigo-800 mt-0.5">{formatILS(reSummary.fullMonthlyMortgagePayment)}</div>
             </div>
             <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-              <div className="text-[10px] text-slate-600">פער שכירות חודשי</div>
-              <div className="text-sm font-extrabold text-rose-700 mt-0.5">{formatILS(reSummary.monthlyRentalNetGap, true)}</div>
+              <div className="text-[10px] text-slate-600">מחיר איזון (0 ₪)</div>
+              <div className="text-sm font-extrabold text-slate-900 mt-0.5">{formatCompactILS(reSummary.breakEvenSalePrice)}</div>
             </div>
             <div className="p-2.5 rounded-lg bg-indigo-50 border border-indigo-200">
-              <div className="text-[10px] text-slate-600">יחס החזר DTI</div>
-              <div className="text-sm font-extrabold text-indigo-900 mt-0.5">{formatPercent(reSummary.dtiPercent)}</div>
+              <div className="text-[10px] text-slate-600">DTI בנק / בפועל</div>
+              <div className="text-xs font-extrabold text-indigo-900 mt-0.5">
+                {formatPercent(reSummary.dtiPercent)} / {formatPercent(reSummary.actualDtiPercent)}
+              </div>
             </div>
           </div>
 
-          {/* Inputs + Accounting side by side */}
           <div className="grid grid-cols-2 gap-4 text-xs tabular-nums">
             <div className="border border-slate-200 rounded-lg p-3 space-y-1.5">
               <div className="font-bold text-slate-900 border-b border-slate-100 pb-1">נתוני העסקה ומשק הבית</div>
               <div className="flex justify-between"><span className="text-slate-600">מחיר חוזה / שווי שוק:</span><span>{formatILS(state.realEstate.contractPrice)} / {formatILS(state.realEstate.marketValue)}</span></div>
-              <div className="flex justify-between"><span className="text-slate-600">הון עצמי / משכנתא:</span><span>{formatILS(state.realEstate.initialEquity)} / {formatILS(state.realEstate.mortgageAmount)}</span></div>
+              <div className="flex justify-between"><span className="text-slate-600">משכנתא אפקטיבית (מימון שוק):</span><span>{formatILS(reSummary.effectiveMortgageAmount)} ({formatPercent(reSummary.ltvMarket)})</span></div>
+              {state.realEstate.cashCushion > 0 && (
+                <div className="flex justify-between text-indigo-800"><span className="font-semibold">כרית מזומן נזילה:</span><span className="font-semibold">+{formatILS(state.realEstate.cashCushion)}</span></div>
+              )}
               <div className="flex justify-between"><span className="text-slate-600">ריבית / תקופה:</span><span>{state.realEstate.annualInterestRate}% ל-{state.realEstate.loanTermYears} שנים</span></div>
-              <div className="flex justify-between"><span className="text-slate-600">בנייה / השכרה:</span><span>{state.realEstate.constructionMonths} / {state.realEstate.rentalMonths} חודשים</span></div>
-              <div className="flex justify-between"><span className="text-slate-600">שכירות צפויה (בלת&quot;מ):</span><span>{formatILS(state.realEstate.expectedRent)} ({state.realEstate.vacancyRate}%)</span></div>
-              <div className="flex justify-between"><span className="text-slate-600">הכנסה נטו / הוצאות:</span><span>{formatILS(state.realEstate.netIncome)} / {formatILS(reSummary.totalMonthlyHouseholdExpenses)}</span></div>
+              <div className="flex justify-between"><span className="text-slate-600">בנייה / השכרה:</span><span>{state.realEstate.constructionMonths} / {reSummary.effectiveRentalMonths} חודשים</span></div>
+              <div className="flex justify-between"><span className="text-slate-600">הכנסה בפועל / מוכרת לבנק:</span><span>{formatILS(state.realEstate.netIncome)} / {formatILS(reSummary.effectiveBankIncome)}</span></div>
             </div>
 
             <div className="border border-slate-200 rounded-lg p-3 space-y-1.5">
               <div className="font-bold text-slate-900 border-b border-slate-100 pb-1">מאזן רווח והפסד במכירה</div>
-              <div className="flex justify-between"><span className="text-slate-600">מחיר מכירה צפוי:</span><span className="font-semibold">{formatILS(reSummary.expectedSalePrice)}</span></div>
+              <div className="flex justify-between"><span className="text-slate-600">מחיר מכירה צפוי ({reSummary.exitDateLabel}):</span><span className="font-semibold">{formatILS(reSummary.expectedSalePrice)}</span></div>
               <div className="flex justify-between"><span className="text-slate-600">יתרת משכנתא לסילוק:</span><span className="text-rose-700">{formatILS(-reSummary.remainingBalanceAtExit)}</span></div>
-              <div className="flex justify-between"><span className="text-slate-600">הון עצמי + עלויות נלוות:</span><span>{formatILS(-(state.realEstate.initialEquity + effectiveAncillary))}</span></div>
+              <div className="flex justify-between"><span className="text-slate-600">הון עצמי נטו + נלוות:</span><span>{formatILS(-(reSummary.effectiveInitialEquity + effectiveAncillary))}</span></div>
               <div className="flex justify-between"><span className="text-slate-600">תשלומי בנייה (משכנתא+ביטוח):</span><span>{formatILS(-(reSummary.totalConstructionMortgagePaid + reSummary.totalConstructionInsurance))}</span></div>
               <div className="flex justify-between"><span className="text-slate-600">פער שכירות מצטבר:</span><span>{formatILS(reSummary.totalRentalNetGap, true)}</span></div>
               <div className="flex justify-between font-bold text-emerald-800 border-t border-slate-200 pt-1">
-                <span>רווח נקי כולל (IRR {formatPercent(reSummary.annualizedIrrPercent)}):</span>
+                <span>רווח נקי (מרווח ביטחון {formatPercent(reSummary.safetyMarginPercent)}):</span>
                 <span>{formatILS(reSummary.netProfit, true)}</span>
               </div>
             </div>
           </div>
 
-          {/* Cash Flow Chart */}
           <div className="border border-slate-200 rounded-lg p-3">
             <div className="text-xs font-bold text-slate-800 mb-1">
-              גרף תזרים חודשי פנוי לאורך תקופת העסקה (בנייה והשכרה)
+              גרף תזרים חודשי פנוי ({drawdownLabel} – {reSummary.exitDateLabel})
             </div>
             <SimpleCashFlowSvg
-              data={reSummary.rows.map((r) => ({ month: r.month, val: r.disposableCashFlow }))}
+              data={reSummary.rows.map((r) => ({ label: r.dateLabel, val: r.disposableCashFlow }))}
             />
           </div>
 
-          {/* Tranches Table */}
           {reSummary.trancheComparison.length > 0 && (
             <div>
               <div className="text-xs font-bold text-slate-800 mb-1.5">
@@ -373,7 +403,7 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
                 <thead>
                   <tr className="bg-slate-100">
                     <th className="p-1.5 border border-slate-200">פעימה</th>
-                    <th className="p-1.5 border border-slate-200">חודש</th>
+                    <th className="p-1.5 border border-slate-200">תאריך</th>
                     <th className="p-1.5 border border-slate-200">משכנתא מצטברת</th>
                     <th className="p-1.5 border border-slate-200">ללא גרייס</th>
                     <th className="p-1.5 border border-slate-200">גרייס חלקי</th>
@@ -384,7 +414,7 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
                   {reSummary.trancheComparison.slice(0, 8).map((t) => (
                     <tr key={t.trancheIndex}>
                       <td className="p-1.5 border border-slate-200 font-semibold">פעימה {t.trancheIndex}</td>
-                      <td className="p-1.5 border border-slate-200">{t.month}</td>
+                      <td className="p-1.5 border border-slate-200">{t.dateLabel}</td>
                       <td className="p-1.5 border border-slate-200">{formatILS(t.cumulativeDrawn)}</td>
                       <td className="p-1.5 border border-slate-200">{formatILS(t.paymentNoGrace)}</td>
                       <td className="p-1.5 border border-slate-200 font-semibold text-indigo-800">{formatILS(t.paymentPartialGrace)}</td>
@@ -415,7 +445,6 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
             </span>
           </div>
 
-          {/* 4 KPIs */}
           <div className="grid grid-cols-4 gap-2.5 text-center tabular-nums">
             <div className="p-3 rounded-lg bg-indigo-50 border border-indigo-200">
               <div className="text-[10px] text-slate-600">שווי תיק נטו (אחרי מס)</div>
@@ -439,7 +468,6 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
             </div>
           </div>
 
-          {/* Risk Scenarios Summary */}
           <div className="grid grid-cols-3 gap-3 text-xs text-center tabular-nums">
             <div className="p-2.5 rounded-lg border border-rose-200 bg-rose-50/40">
               <div className="text-rose-700 font-bold">תרחיש פסימי</div>
@@ -455,7 +483,6 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
             </div>
           </div>
 
-          {/* Growth Chart */}
           <div className="border border-slate-200 rounded-lg p-3">
             <div className="text-xs font-bold text-slate-800 mb-1">
               גרף צמיחת ההון — סך הפקדות (אפור) מול שווי תיק נטו אחרי מס (ירוק)
@@ -469,7 +496,6 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
             />
           </div>
 
-          {/* Yearly Table (capped to clean fit on page 3) */}
           <div>
             <div className="text-xs font-bold text-slate-800 mb-1.5">פירוט שנתי (ערכים נומינליים)</div>
             <table className="w-full text-[11px] text-right border-collapse border border-slate-200 tabular-nums">
@@ -515,7 +541,3 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
     </div>
   );
 };
-
-function summaryYearsLabel(years: number): string {
-  return `${years.toFixed(1)} שנים`;
-}

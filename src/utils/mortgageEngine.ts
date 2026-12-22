@@ -1,10 +1,12 @@
 import {
   GraceMode,
+  LegalSaleRuleTriggered,
   RealEstateInputs,
   RealEstateMonthRow,
   RealEstateSummary,
   TrancheComparisonRow,
 } from '../types/simulator';
+import { addMonthsYM, diffMonthsYM, formatHebrewMonthYear } from './formatters';
 
 /**
  * Standard Spitzer (annuity) monthly payment formula.
@@ -48,7 +50,6 @@ export function getTrancheSchedule(
 
 /**
  * Computes annualized IRR (%) from a monthly cash flow series (index 0 = month 0).
- * Uses robust bisection on NPV(r) = 0.
  */
 export function calculateAnnualizedIRR(monthlyCashFlows: number[]): number {
   if (monthlyCashFlows.length < 2) return 0;
@@ -72,13 +73,12 @@ export function calculateAnnualizedIRR(monthlyCashFlows: number[]): number {
     return sum;
   };
 
-  let low = -0.075; // ~ -60% annualized
-  let high = 0.15; // ~ +435% annualized
+  let low = -0.075;
+  let high = 0.15;
   let npvLow = npv(low);
   let npvHigh = npv(high);
 
   if (npvLow * npvHigh > 0) {
-    // Expand bounds if needed
     low = -0.2;
     high = 0.5;
     npvLow = npv(low);
@@ -105,21 +105,22 @@ export function calculateAnnualizedIRR(monthlyCashFlows: number[]): number {
   return (Math.pow(1 + finalMonthly, 12) - 1) * 100;
 }
 
-/**
- * Helper to simulate construction payments for a specific grace mode (used for tranche comparison table).
- */
 function simulateConstructionForGrace(
-  inputs: RealEstateInputs,
+  effectiveMortgageAmount: number,
+  annualInterestRate: number,
+  loanTermYears: number,
+  constructionMonths: number,
+  numTranches: number,
+  gradualDrawdown: boolean,
   graceMode: GraceMode
 ): Map<number, number> {
-  const monthlyRate = inputs.annualInterestRate / 100 / 12;
-  const loanTermMonths = Math.max(12, Math.round(inputs.loanTermYears * 12));
-  const constructionMonths = Math.max(0, Math.round(inputs.constructionMonths));
+  const monthlyRate = annualInterestRate / 100 / 12;
+  const loanTermMonths = Math.max(12, Math.round(loanTermYears * 12));
   const trancheMap = getTrancheSchedule(
-    inputs.mortgageAmount,
+    effectiveMortgageAmount,
     constructionMonths,
-    inputs.numTranches,
-    inputs.gradualDrawdown
+    numTranches,
+    gradualDrawdown
   );
 
   let balance = 0;
@@ -151,9 +152,39 @@ function simulateConstructionForGrace(
 
 export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary {
   const constructionMonths = Math.max(0, Math.round(inputs.constructionMonths));
-  const rentalMonths = Math.max(0, Math.round(inputs.rentalMonths));
-  const totalMonths = Math.max(1, constructionMonths + rentalMonths);
+  const firstDrawdownDateYM = inputs.firstDrawdownDate || '2027-07';
+  const lotteryDateYM = inputs.lotteryDate || '2026-07';
+  const keyHandoverDateYM = addMonthsYM(firstDrawdownDateYM, constructionMonths);
+
+  // Feature 2: Automatic 5/7-Year Legal Sale Rule Calculator
+  let effectiveRentalMonths = Math.max(0, Math.round(inputs.rentalMonths));
+  let legalSaleRuleTriggered: LegalSaleRuleTriggered = 'manual';
+
+  if (inputs.autoLegalSaleRule) {
+    const lotteryPlus7YM = addMonthsYM(lotteryDateYM, 84); // 7 years from lottery
+    const keyPlus5YM = addMonthsYM(keyHandoverDateYM, 60); // 5 years from key handover
+    const diffLottery = diffMonthsYM(keyHandoverDateYM, lotteryPlus7YM);
+    const diffKey5 = diffMonthsYM(keyHandoverDateYM, keyPlus5YM);
+
+    if (diffLottery <= diffKey5) {
+      effectiveRentalMonths = Math.max(0, diffLottery);
+      legalSaleRuleTriggered = 'lottery7';
+    } else {
+      effectiveRentalMonths = Math.max(0, diffKey5);
+      legalSaleRuleTriggered = 'key5';
+    }
+  }
+
+  const exitDateYM = addMonthsYM(keyHandoverDateYM, effectiveRentalMonths);
+  const earliestExemptDateYM = addMonthsYM(keyHandoverDateYM, 18);
+
+  const totalMonths = Math.max(1, constructionMonths + effectiveRentalMonths);
   const totalYears = totalMonths / 12;
+
+  // Feature 4: Signing-Day Liquid Cash Cushion
+  const cashCushion = Math.max(0, inputs.cashCushion || 0);
+  const effectiveMortgageAmount = Math.max(0, inputs.mortgageAmount + cashCushion);
+  const effectiveInitialEquity = Math.max(0, inputs.initialEquity - cashCushion);
 
   const monthlyRate = inputs.annualInterestRate / 100 / 12;
   const loanTermMonths = Math.max(12, Math.round(inputs.loanTermYears * 12));
@@ -178,7 +209,7 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
   const totalMonthlyHouseholdExpenses = declaredExpensesTotal + inputs.expenses.miscExpenses;
 
   const trancheMap = getTrancheSchedule(
-    inputs.mortgageAmount,
+    effectiveMortgageAmount,
     constructionMonths,
     inputs.numTranches,
     inputs.gradualDrawdown
@@ -196,24 +227,29 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
   let peakConstructionPayment = 0;
   let fullMonthlyMortgagePayment = 0;
 
-  let cumulativeOutOfPocket = inputs.initialEquity + effectiveAncillary;
-  const irrCashFlows: number[] = [-(inputs.initialEquity + effectiveAncillary)];
+  let cumulativeOutOfPocket = effectiveInitialEquity + effectiveAncillary;
+  const irrCashFlows: number[] = [-(effectiveInitialEquity + effectiveAncillary)];
 
   const effectiveMonthlyRent = inputs.expectedRent * (1 - inputs.vacancyRate / 100);
 
   let minDisposableCashFlow = Number.POSITIVE_INFINITY;
   let minDisposableMonth = 1;
+  let minDisposableDateLabel = formatHebrewMonthYear(firstDrawdownDateYM, true);
 
-  // If constructionMonths === 0, draw full mortgage at month 1 before rental starts
   if (constructionMonths === 0) {
-    balance = inputs.mortgageAmount;
-    cumulativeDrawn = inputs.mortgageAmount;
+    balance = effectiveMortgageAmount;
+    cumulativeDrawn = effectiveMortgageAmount;
   }
 
   let fixedRentalSpitzer = 0;
 
   for (let m = 1; m <= totalMonths; m++) {
+    const dateYM = addMonthsYM(firstDrawdownDateYM, m - 1);
+    const dateLabel = formatHebrewMonthYear(dateYM, true);
+    const dateFullLabel = formatHebrewMonthYear(dateYM, false);
     const isConstruction = m <= constructionMonths;
+
+    // Feature 5: Cash flow ALWAYS uses actual net income (+ optional future raise)
     const householdIncome =
       inputs.netIncome + (m >= inputs.futureIncomeRaiseMonth ? inputs.futureIncomeRaise : 0);
     const tempExtra =
@@ -244,7 +280,6 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
         interestPaid = interest;
         principalPaid = 0;
       } else {
-        // full grace
         mortgagePayment = 0;
         interestPaid = 0;
         principalPaid = 0;
@@ -258,7 +293,6 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
         peakConstructionPayment = mortgagePayment;
       }
     } else {
-      // Rental Phase
       if (m === constructionMonths + 1) {
         const remainingTerm = Math.max(1, loanTermMonths - constructionMonths);
         fixedRentalSpitzer = calcSpitzerPMT(balance, monthlyRate, remainingTerm);
@@ -278,7 +312,6 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     }
 
     const netCashFlowToDeal = rentForMonth - mortgagePayment - insurancePaid;
-    // Out of pocket adds any net cash leaving the household to support the deal
     if (netCashFlowToDeal < 0) {
       cumulativeOutOfPocket += -netCashFlowToDeal;
     }
@@ -289,12 +322,16 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     if (disposableCashFlow < minDisposableCashFlow) {
       minDisposableCashFlow = disposableCashFlow;
       minDisposableMonth = m;
+      minDisposableDateLabel = dateLabel;
     }
 
     irrCashFlows.push(netCashFlowToDeal);
 
     rows.push({
       month: m,
+      dateYM,
+      dateLabel,
+      dateFullLabel,
       phase: isConstruction ? 'construction' : 'rental',
       trancheDrawn,
       cumulativeDrawn,
@@ -312,11 +349,17 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     });
   }
 
-  // If rentalMonths === 0, compute what full monthly mortgage payment would be post-construction
-  if (rentalMonths === 0) {
+  if (effectiveRentalMonths === 0) {
     const remainingTerm = Math.max(1, loanTermMonths - constructionMonths);
     fullMonthlyMortgagePayment = calcSpitzerPMT(balance, monthlyRate, remainingTerm);
   }
+
+  // Monthly payment delta attributable purely to the cash cushion
+  const remainingTermPostConstruction = Math.max(1, loanTermMonths - constructionMonths);
+  const cushionMonthlyPaymentDelta =
+    cashCushion > 0
+      ? calcSpitzerPMT(cashCushion, monthlyRate, remainingTermPostConstruction)
+      : 0;
 
   const remainingBalanceAtExit = balance;
 
@@ -339,12 +382,10 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
   }
 
   // Capital Gains Tax (מס שבח)
+  const taxBasis = inputs.contractPrice + effectiveAncillary + inputs.sellingCosts;
   let capitalGainsTax = 0;
   if (!inputs.capitalGainsTaxExempt) {
-    const taxableGain = Math.max(
-      0,
-      expectedSalePrice - inputs.contractPrice - effectiveAncillary - inputs.sellingCosts
-    );
+    const taxableGain = Math.max(0, expectedSalePrice - taxBasis);
     capitalGainsTax = taxableGain * 0.25;
   }
 
@@ -357,13 +398,31 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     totalRentalMortgagePaid +
     totalRentalInsurance;
 
-  // Zero Double-Counting Net Profit Formula
-  const netProfit =
-    cashFromSale +
-    totalNetRentReceived -
-    (inputs.initialEquity + effectiveAncillary + totalMortgageAndInsurancePaid);
+  // True Net Profit (Zero Double-Counting)
+  const totalCostsExcludingSale =
+    effectiveInitialEquity +
+    effectiveAncillary +
+    totalMortgageAndInsurancePaid -
+    totalNetRentReceived;
 
-  // Add final sale proceeds to last month's IRR cash flow
+  const netProfit =
+    expectedSalePrice -
+    remainingBalanceAtExit -
+    inputs.sellingCosts -
+    capitalGainsTax -
+    totalCostsExcludingSale;
+
+  // Feature 3: Break-Even Sale Price & Neighborhood Flood Safety Margin
+  const baseBreakEven = remainingBalanceAtExit + inputs.sellingCosts + totalCostsExcludingSale;
+  let breakEvenSalePrice = baseBreakEven;
+  if (!inputs.capitalGainsTaxExempt && baseBreakEven > taxBasis) {
+    breakEvenSalePrice = (baseBreakEven - 0.25 * taxBasis) / 0.75;
+  }
+  const safetyMarginPercent =
+    expectedSalePrice > 0
+      ? ((expectedSalePrice - breakEvenSalePrice) / expectedSalePrice) * 100
+      : 0;
+
   irrCashFlows[irrCashFlows.length - 1] += cashFromSale;
   const annualizedIrrPercent = calculateAnnualizedIRR(irrCashFlows);
 
@@ -372,10 +431,20 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
 
   const totalRentalNetGap =
     totalNetRentReceived - totalRentalMortgagePaid - totalRentalInsurance;
-  const monthlyRentalNetGap = rentalMonths > 0 ? totalRentalNetGap / rentalMonths : 0;
+  const monthlyRentalNetGap =
+    effectiveRentalMonths > 0 ? totalRentalNetGap / effectiveRentalMonths : 0;
 
-  // Bank DTI (יחס החזר)
+  // Feature 5: Separate Bank-Recognized Income vs Actual Income DTI
+  const effectiveBankIncome = inputs.separateBankIncome
+    ? inputs.bankRecognizedIncome
+    : inputs.netIncome;
+
   const dtiPercent =
+    effectiveBankIncome > 0
+      ? ((fullMonthlyMortgagePayment + inputs.otherLoans) / effectiveBankIncome) * 100
+      : 0;
+
+  const actualDtiPercent =
     inputs.netIncome > 0
       ? ((fullMonthlyMortgagePayment + inputs.otherLoans) / inputs.netIncome) * 100
       : 0;
@@ -386,18 +455,44 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
   else if (dtiPercent > 33) dtiStatus = 'yellow';
 
   // Tranche Comparison across all 3 grace modes
-  const noGraceMap = simulateConstructionForGrace(inputs, 'none');
-  const partialGraceMap = simulateConstructionForGrace(inputs, 'partial');
-  const fullGraceMap = simulateConstructionForGrace(inputs, 'full');
+  const noGraceMap = simulateConstructionForGrace(
+    effectiveMortgageAmount,
+    inputs.annualInterestRate,
+    inputs.loanTermYears,
+    constructionMonths,
+    inputs.numTranches,
+    inputs.gradualDrawdown,
+    'none'
+  );
+  const partialGraceMap = simulateConstructionForGrace(
+    effectiveMortgageAmount,
+    inputs.annualInterestRate,
+    inputs.loanTermYears,
+    constructionMonths,
+    inputs.numTranches,
+    inputs.gradualDrawdown,
+    'partial'
+  );
+  const fullGraceMap = simulateConstructionForGrace(
+    effectiveMortgageAmount,
+    inputs.annualInterestRate,
+    inputs.loanTermYears,
+    constructionMonths,
+    inputs.numTranches,
+    inputs.gradualDrawdown,
+    'full'
+  );
 
   const trancheComparison: TrancheComparisonRow[] = [];
   const sortedTrancheMonths = Array.from(trancheMap.keys()).sort((a, b) => a - b);
   let runningDrawn = 0;
   sortedTrancheMonths.forEach((m, idx) => {
     runningDrawn += trancheMap.get(m) ?? 0;
+    const trancheDateYM = addMonthsYM(firstDrawdownDateYM, m - 1);
     trancheComparison.push({
       trancheIndex: idx + 1,
       month: m,
+      dateLabel: formatHebrewMonthYear(trancheDateYM, true),
       cumulativeDrawn: runningDrawn,
       paymentNoGrace: noGraceMap.get(m) ?? 0,
       paymentPartialGrace: partialGraceMap.get(m) ?? 0,
@@ -407,19 +502,45 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
 
   const builtInDiscount = inputs.marketValue - inputs.contractPrice;
   const ltvContract =
-    inputs.contractPrice > 0 ? (inputs.mortgageAmount / inputs.contractPrice) * 100 : 0;
+    inputs.contractPrice > 0 ? (effectiveMortgageAmount / inputs.contractPrice) * 100 : 0;
   const ltvMarket =
-    inputs.marketValue > 0 ? (inputs.mortgageAmount / inputs.marketValue) * 100 : 0;
+    inputs.marketValue > 0 ? (effectiveMortgageAmount / inputs.marketValue) * 100 : 0;
+
+  const daycareEndMonth =
+    inputs.tempExpenseEnabled && inputs.tempExpenseMonths > 0 && inputs.tempExpenseMonths < totalMonths
+      ? inputs.tempExpenseMonths + 1
+      : null;
+  const daycareEndDateLabel =
+    daycareEndMonth !== null
+      ? formatHebrewMonthYear(addMonthsYM(firstDrawdownDateYM, daycareEndMonth - 1), true)
+      : null;
 
   return {
     rows,
+    effectiveRentalMonths,
     totalMonths,
     totalYears,
+    firstDrawdownDateYM,
+    keyHandoverDateYM,
+    keyHandoverDateLabel: formatHebrewMonthYear(keyHandoverDateYM, false),
+    exitDateYM,
+    exitDateLabel: formatHebrewMonthYear(exitDateYM, false),
+    earliestExemptDateYM,
+    earliestExemptDateLabel: formatHebrewMonthYear(earliestExemptDateYM, false),
+    legalSaleRuleTriggered,
+    daycareEndMonth,
+    daycareEndDateLabel,
+    effectiveMortgageAmount,
+    effectiveInitialEquity,
+    cushionMonthlyPaymentDelta,
     builtInDiscount,
     ltvContract,
     ltvMarket,
+    ltvMarketWarning: ltvMarket > 75,
     expectedSalePrice,
     impliedAnnualAppreciation,
+    breakEvenSalePrice,
+    safetyMarginPercent,
     remainingBalanceAtExit,
     capitalGainsTax,
     cashFromSale,
@@ -438,14 +559,17 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     netProfit,
     totalRoiPercent,
     annualizedIrrPercent,
+    effectiveBankIncome,
     dtiPercent,
+    actualDtiPercent,
     dtiStatus,
     minDisposableCashFlow: Number.isFinite(minDisposableCashFlow) ? minDisposableCashFlow : 0,
     minDisposableMonth,
+    minDisposableDateLabel,
     trancheComparison,
     declaredExpensesTotal,
     totalMonthlyHouseholdExpenses,
     rentTaxWarning: inputs.expectedRent > 5_650,
-    exemptMonthsWarning: inputs.capitalGainsTaxExempt && rentalMonths < 18,
+    exemptMonthsWarning: inputs.capitalGainsTaxExempt && effectiveRentalMonths < 18,
   };
 }

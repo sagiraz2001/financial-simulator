@@ -8,13 +8,10 @@ import {
   RealEstateSummary,
   SensitivityCell,
 } from '../types/simulator';
+import { addMonthsYM, formatHebrewMonthYear } from './formatters';
 import { calculateAnnualizedIRR, simulateRealEstate } from './mortgageEngine';
 import { simulateCashFlowPortfolio } from './investmentEngine';
 
-/**
- * Extracts exact out-of-pocket monthly cash flows from a Real Estate simulation
- * so the Capital Market mirror invests the exact same shekels on the exact same months.
- */
 function extractRealEstateOutOfPocketSeries(
   reInputs: RealEstateInputs,
   reSummary: RealEstateSummary
@@ -26,19 +23,14 @@ function extractRealEstateOutOfPocketSeries(
     : reInputs.ancillaryCosts;
 
   const deposits: number[] = new Array(reSummary.totalMonths + 1).fill(0);
-  deposits[0] = reInputs.initialEquity + effectiveAncillary;
+  deposits[0] = reSummary.effectiveInitialEquity + effectiveAncillary;
 
   for (const row of reSummary.rows) {
-    // Only invest positive out-of-pocket contributions (when deal requires cash from household)
     deposits[row.month] = row.netCashFlowToDeal < 0 ? -row.netCashFlowToDeal : 0;
   }
   return deposits;
 }
 
-/**
- * Finds the annual gross stock return (%) needed for the capital market portfolio
- * to match the Real Estate net profit, via bisection.
- */
 function findBreakEvenStockReturn(
   deposits: number[],
   targetNetProfit: number,
@@ -79,9 +71,6 @@ function findBreakEvenStockReturn(
   return (low + high) / 2;
 }
 
-/**
- * Computes an approximate interim real estate net profit at each month (for the head-to-head timeline chart).
- */
 function computeInterimRealEstateProfits(
   reInputs: RealEstateInputs,
   reSummary: RealEstateSummary
@@ -115,11 +104,10 @@ function computeInterimRealEstateProfits(
     const netProfitNow =
       cashIfSoldNow +
       cumulativeNetRent -
-      (reInputs.initialEquity + effectiveAncillary + cumulativeMortgageAndIns);
+      (reSummary.effectiveInitialEquity + effectiveAncillary + cumulativeMortgageAndIns);
     profits.push(netProfitNow);
   }
 
-  // Ensure the final month matches the exact exit netProfit
   if (profits.length > 0) {
     profits[profits.length - 1] = reSummary.netProfit;
   }
@@ -159,25 +147,23 @@ export function simulateComparison(
     capitalMarketNetProfit = mirrorResult.netFinalBalanceNominal - mirrorResult.totalDeposited;
     capitalMarketTax = mirrorResult.estimatedTaxAtExit;
 
-    // IRR of mirror portfolio
     const mirrorIrrFlows = mirrorDeposits.map((d) => -d);
     mirrorIrrFlows[mirrorIrrFlows.length - 1] += mirrorResult.netFinalBalanceNominal;
     capitalMarketIrr = calculateAnnualizedIRR(mirrorIrrFlows);
 
     timeline = reSummary.rows.map((row, idx) => ({
       month: row.month,
-      yearLabel: row.month % 12 === 0 ? `שנה ${row.month / 12}` : `חודש ${row.month}`,
+      dateLabel: row.dateLabel,
+      yearLabel: row.dateFullLabel,
       realEstateNetProfit: Math.round(interimReProfits[idx] ?? 0),
       capitalMarketNetProfit: Math.round(mirrorResult.months[idx]?.netProfitNominal ?? 0),
     }));
   } else {
-    // Custom vs Custom
     capitalMarketOutOfPocket = invSummary.totalDeposited;
     capitalMarketExitValue = invSummary.netFinalBalanceNominal;
     capitalMarketNetProfit = invSummary.netProfitNominal;
     capitalMarketTax = invSummary.estimatedTaxAtExit;
 
-    // IRR of custom portfolio
     const totalInvMonths = invSummary.months.length;
     const customIrrFlows: number[] = new Array(totalInvMonths + 1).fill(0);
     customIrrFlows[0] = -invInputs.initialLumpSum;
@@ -192,6 +178,7 @@ export function simulateComparison(
 
     const maxMonths = Math.max(reSummary.totalMonths, invSummary.months.length);
     for (let m = 1; m <= maxMonths; m++) {
+      const dateYM = addMonthsYM(reSummary.firstDrawdownDateYM, m - 1);
       const reVal =
         m <= interimReProfits.length
           ? interimReProfits[m - 1]
@@ -203,7 +190,8 @@ export function simulateComparison(
 
       timeline.push({
         month: m,
-        yearLabel: m % 12 === 0 ? `שנה ${m / 12}` : `חודש ${m}`,
+        dateLabel: formatHebrewMonthYear(dateYM, true),
+        yearLabel: formatHebrewMonthYear(dateYM, false),
         realEstateNetProfit: Math.round(reVal),
         capitalMarketNetProfit: Math.round(cmVal),
       });
@@ -237,7 +225,6 @@ export function simulateComparison(
     invInputs
   );
 
-  // 3x3 Sensitivity Matrix: Property Appreciation [0%, 2%, 4%] vs Stock Return [6%, 8.5%, 11%]
   const appreciationRates = [0, 2, 4];
   const stockReturnRates = [6, 8.5, 11];
 

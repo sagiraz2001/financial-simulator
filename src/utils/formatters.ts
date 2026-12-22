@@ -16,6 +16,50 @@ const decimalFormatter2 = new Intl.NumberFormat('he-IL', {
   maximumFractionDigits: 2,
 });
 
+const HEBREW_MONTHS_SHORT = [
+  'ינו׳',
+  'פבר׳',
+  'מרץ',
+  'אפר׳',
+  'מאי',
+  'יוני',
+  'יול׳',
+  'אוג׳',
+  'ספט׳',
+  'אוק׳',
+  'נוב׳',
+  'דצמ׳',
+];
+
+export function parseYM(ym: string, fallback = '2027-07'): { year: number; month: number } {
+  const safe = /^\d{4}-\d{2}$/.test(ym) ? ym : fallback;
+  const [yStr, mStr] = safe.split('-');
+  const year = Number(yStr);
+  const month = Math.min(12, Math.max(1, Number(mStr)));
+  return { year, month };
+}
+
+export function addMonthsYM(ym: string, deltaMonths: number): string {
+  const { year, month } = parseYM(ym);
+  const total = year * 12 + (month - 1) + Math.round(deltaMonths);
+  const newYear = Math.floor(total / 12);
+  const newMonth = ((total % 12) + 12) % 12 + 1;
+  return `${newYear}-${String(newMonth).padStart(2, '0')}`;
+}
+
+export function diffMonthsYM(fromYM: string, toYM: string): number {
+  const a = parseYM(fromYM);
+  const b = parseYM(toYM);
+  return (b.year - a.year) * 12 + (b.month - a.month);
+}
+
+export function formatHebrewMonthYear(ym: string, shortYear = true): string {
+  const { year, month } = parseYM(ym);
+  const monthName = HEBREW_MONTHS_SHORT[month - 1] ?? 'ינו׳';
+  const yearLabel = shortYear ? String(year).slice(-2) : String(year);
+  return `${monthName} ${yearLabel}`;
+}
+
 export function formatILS(value: number, showSign = false): string {
   const rounded = Math.round(value);
   const absFormatted = currencyFormatter.format(Math.abs(rounded));

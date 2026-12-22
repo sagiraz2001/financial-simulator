@@ -4,6 +4,7 @@ export type TaxTrack = 'real25' | 'nominal15' | 'exempt';
 export type RiskProfileId = 'solid' | 'balanced' | 'sp500' | 'aggressive' | 'custom';
 export type ComparisonMode = 'mirror' | 'custom';
 export type ActiveTab = 'realEstate' | 'investment' | 'comparison';
+export type LegalSaleRuleTriggered = 'lottery7' | 'key5' | 'manual';
 
 export interface HouseholdExpenses {
   currentRent: number;
@@ -26,11 +27,13 @@ export interface AncillaryBreakdown {
 
 export interface RealEstateInputs {
   // Section A: Deal & Mortgage
+  firstDrawdownDate: string; // YYYY-MM (default 2027-07)
   contractPrice: number;
   marketValue: number;
   initialEquity: number;
   mortgageAmount: number;
   syncEquityMortgage: boolean;
+  cashCushion: number; // Feature 4: signing-day liquid cash cushion (0, 30K, 40K, custom)
   annualInterestRate: number; // %
   loanTermYears: number;
   monthlyInsurance: number;
@@ -40,7 +43,9 @@ export interface RealEstateInputs {
   numTranches: number;
 
   // Section B: Household Cash Flow
-  netIncome: number;
+  netIncome: number; // Actual cash-flow net income (default 27,000)
+  separateBankIncome: boolean; // Feature 5 (default ON)
+  bankRecognizedIncome: number; // Bank DTI income (default 22,000)
   futureIncomeRaise: number;
   futureIncomeRaiseMonth: number;
   expenses: HouseholdExpenses;
@@ -50,6 +55,8 @@ export interface RealEstateInputs {
   otherLoans: number;
 
   // Section C: Rental, Ancillary & Exit
+  lotteryDate: string; // YYYY-MM (default 2026-07)
+  autoLegalSaleRule: boolean; // Feature 2: 5/7-year rule auto calculator (default ON)
   rentalMonths: number;
   expectedRent: number;
   vacancyRate: number; // %
@@ -94,6 +101,9 @@ export interface SavedScenario {
 
 export interface RealEstateMonthRow {
   month: number;
+  dateYM: string; // e.g., '2027-07'
+  dateLabel: string; // e.g., 'יול׳ 27'
+  dateFullLabel: string; // e.g., 'יול׳ 2027'
   phase: 'construction' | 'rental';
   trancheDrawn: number;
   cumulativeDrawn: number;
@@ -107,12 +117,13 @@ export interface RealEstateMonthRow {
   disposableCashFlow: number;
   remainingBalance: number;
   cumulativeOutOfPocket: number;
-  netCashFlowToDeal: number; // negative = out of pocket, positive = net rent surplus
+  netCashFlowToDeal: number;
 }
 
 export interface TrancheComparisonRow {
   trancheIndex: number;
   month: number;
+  dateLabel: string;
   cumulativeDrawn: number;
   paymentNoGrace: number;
   paymentPartialGrace: number;
@@ -121,13 +132,34 @@ export interface TrancheComparisonRow {
 
 export interface RealEstateSummary {
   rows: RealEstateMonthRow[];
+  effectiveRentalMonths: number;
   totalMonths: number;
   totalYears: number;
+  // Calendar Milestones
+  firstDrawdownDateYM: string;
+  keyHandoverDateYM: string;
+  keyHandoverDateLabel: string;
+  exitDateYM: string;
+  exitDateLabel: string;
+  earliestExemptDateYM: string;
+  earliestExemptDateLabel: string;
+  legalSaleRuleTriggered: LegalSaleRuleTriggered;
+  daycareEndMonth: number | null;
+  daycareEndDateLabel: string | null;
+  // Deal & Cushion Metrics
+  effectiveMortgageAmount: number;
+  effectiveInitialEquity: number;
+  cushionMonthlyPaymentDelta: number;
   builtInDiscount: number;
   ltvContract: number; // %
   ltvMarket: number; // %
+  ltvMarketWarning: boolean; // > 75% BOI limit
   expectedSalePrice: number;
   impliedAnnualAppreciation: number; // %
+  // Break-Even & Safety Margin (Feature 3)
+  breakEvenSalePrice: number;
+  safetyMarginPercent: number;
+  // Exit & Cash Flow
   remainingBalanceAtExit: number;
   capitalGainsTax: number;
   cashFromSale: number;
@@ -137,19 +169,23 @@ export interface RealEstateSummary {
   totalRentalMortgagePaid: number;
   totalRentalInsurance: number;
   totalNetRentReceived: number;
-  totalRentalNetGap: number; // Rent - (Mortgage + Insurance) over rental period
-  monthlyRentalNetGap: number; // Average monthly gap during rental
+  totalRentalNetGap: number;
+  monthlyRentalNetGap: number;
   fullMonthlyMortgagePayment: number;
   peakConstructionPayment: number;
   totalMortgageAndInsurancePaid: number;
-  totalOutOfPocket: number; // Equity + Ancillary + Construction Payments + Out-of-pocket rental gap
+  totalOutOfPocket: number;
   netProfit: number;
   totalRoiPercent: number;
   annualizedIrrPercent: number;
-  dtiPercent: number;
+  // Bank vs Actual DTI (Feature 5)
+  effectiveBankIncome: number;
+  dtiPercent: number; // Bank DTI (primary)
+  actualDtiPercent: number; // Actual income DTI
   dtiStatus: 'green' | 'yellow' | 'orange' | 'red';
   minDisposableCashFlow: number;
   minDisposableMonth: number;
+  minDisposableDateLabel: string;
   trancheComparison: TrancheComparisonRow[];
   declaredExpensesTotal: number;
   totalMonthlyHouseholdExpenses: number;
@@ -203,6 +239,7 @@ export interface InvestmentSummary {
 
 export interface ComparisonPoint {
   month: number;
+  dateLabel: string;
   yearLabel: string;
   realEstateNetProfit: number;
   capitalMarketNetProfit: number;
@@ -213,7 +250,7 @@ export interface SensitivityCell {
   stockReturnRate: number;
   realEstateProfit: number;
   stockProfit: number;
-  difference: number; // positive = Real Estate wins
+  difference: number;
   winner: 'realEstate' | 'capitalMarket' | 'tie';
 }
 
@@ -223,7 +260,7 @@ export interface ComparisonSummary {
   capitalMarketNetProfit: number;
   winner: 'realEstate' | 'capitalMarket' | 'tie';
   profitGap: number;
-  breakEvenStockReturn: number | null; // % annual return needed for capital market to match RE
+  breakEvenStockReturn: number | null;
   realEstateOutOfPocket: number;
   capitalMarketOutOfPocket: number;
   realEstateExitValue: number;
@@ -239,11 +276,13 @@ export interface ComparisonSummary {
 }
 
 export const DEFAULT_REAL_ESTATE_INPUTS: RealEstateInputs = {
+  firstDrawdownDate: '2027-07',
   contractPrice: 1_800_000,
   marketValue: 2_300_000,
   initialEquity: 300_000,
   mortgageAmount: 1_500_000,
   syncEquityMortgage: true,
+  cashCushion: 0,
   annualInterestRate: 4.7,
   loanTermYears: 30,
   monthlyInsurance: 200,
@@ -253,6 +292,8 @@ export const DEFAULT_REAL_ESTATE_INPUTS: RealEstateInputs = {
   numTranches: 7,
 
   netIncome: 27_000,
+  separateBankIncome: true,
+  bankRecognizedIncome: 22_000,
   futureIncomeRaise: 0,
   futureIncomeRaiseMonth: 24,
   expenses: {
@@ -272,6 +313,8 @@ export const DEFAULT_REAL_ESTATE_INPUTS: RealEstateInputs = {
   tempExpenseMonths: 2,
   otherLoans: 0,
 
+  lotteryDate: '2026-07',
+  autoLegalSaleRule: true,
   rentalMonths: 36,
   expectedRent: 5_500,
   vacancyRate: 5,

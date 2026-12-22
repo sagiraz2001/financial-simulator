@@ -7,10 +7,12 @@ import { simulateInvestment } from './utils/investmentEngine';
 import { simulateComparison } from './utils/comparisonEngine';
 import { exportSimulationToExcel } from './utils/exportExcel';
 import { exportReportToPdf } from './utils/exportPdf';
+import { formatILS } from './utils/formatters';
 import { Header } from './components/Header';
 import { RealEstateTab } from './components/RealEstateTab';
 import { InvestmentTab } from './components/InvestmentTab';
 import { ComparisonTab } from './components/ComparisonTab';
+import { MobileSummaryBar } from './components/MobileSummaryBar';
 import { PdfReportTemplate } from './components/PdfReportTemplate';
 
 interface ToastState {
@@ -36,6 +38,7 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const pdfTemplateRef = useRef<HTMLDivElement>(null);
+  const chartsSectionRef = useRef<HTMLDivElement>(null);
 
   const showToast = (type: 'success' | 'error', message: string) => {
     setToast({ type, message });
@@ -44,7 +47,6 @@ export const App: React.FC = () => {
     }, 3500);
   };
 
-  // Pure reactive calculations
   const reSummary = useMemo(() => simulateRealEstate(state.realEstate), [state.realEstate]);
   const invSummary = useMemo(() => simulateInvestment(state.investment), [state.investment]);
   const comparison = useMemo(
@@ -92,9 +94,37 @@ export const App: React.FC = () => {
     }
   };
 
-  const handlePrintPdf = () => {
-    window.print();
+  const scrollToCharts = () => {
+    chartsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+
+  const mobileBarProps =
+    activeTab === 'realEstate'
+      ? {
+          primaryLabel: 'רווח נקי צפוי',
+          primaryValue: formatILS(reSummary.netProfit, true),
+          primaryPositive: reSummary.netProfit >= 0,
+          secondaryLabel: 'החזר חודשי מלא',
+          secondaryValue: formatILS(reSummary.fullMonthlyMortgagePayment),
+        }
+      : activeTab === 'investment'
+        ? {
+            primaryLabel: 'שווי תיק נטו',
+            primaryValue: formatILS(
+              state.investment.showRealValues
+                ? invSummary.netFinalBalanceReal
+                : invSummary.netFinalBalanceNominal
+            ),
+            primaryPositive: true,
+            secondaryLabel: 'רווח ריבית דריבית',
+            secondaryValue: formatILS(
+              state.investment.showRealValues
+                ? invSummary.netProfitReal
+                : invSummary.netProfitNominal,
+              true
+            ),
+          }
+        : null;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
@@ -121,17 +151,18 @@ export const App: React.FC = () => {
         }}
         onExportExcel={handleExportExcel}
         onExportPdf={handleExportPdf}
-        onPrintPdf={handlePrintPdf}
+        onPrintPdf={() => window.print()}
         isExportingExcel={isExportingExcel}
         isExportingPdf={isExportingPdf}
       />
 
-      <main className="no-print flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
+      <main className="no-print flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-6 pb-24 lg:pb-8">
         {activeTab === 'realEstate' && (
           <RealEstateTab
             inputs={state.realEstate}
             summary={reSummary}
             onChange={(realEstate) => setState((prev) => ({ ...prev, realEstate }))}
+            chartsSectionRef={chartsSectionRef}
           />
         )}
 
@@ -140,6 +171,7 @@ export const App: React.FC = () => {
             inputs={state.investment}
             summary={invSummary}
             onChange={(investment) => setState((prev) => ({ ...prev, investment }))}
+            chartsSectionRef={chartsSectionRef}
           />
         )}
 
@@ -154,12 +186,17 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      <footer className="no-print border-t border-slate-200/80 bg-white py-4 px-4 sm:px-6 text-center text-xs text-slate-500">
-        סימולטור החלטות פיננסיות | כל הנתונים נשמרים מקומית בדפדפן בלבד. החישובים הינם לצורכי
-        הדמיה והערכה ואינם מהווים ייעוץ השקעות, משכנתאות או מס.
+      <footer className="no-print border-t border-slate-200/80 bg-white py-4 px-4 sm:px-6 text-center text-xs text-slate-500 mb-14 lg:mb-0">
+        סימולטור החלטות פיננסיות | הנתונים נשמרים מקומית בדפדפן בלבד ואינם מהווים ייעוץ פיננסי.
       </footer>
 
-      {/* Dedicated Hidden Print / PDF Template */}
+      {mobileBarProps && (
+        <MobileSummaryBar
+          {...mobileBarProps}
+          onScrollToCharts={scrollToCharts}
+        />
+      )}
+
       <PdfReportTemplate
         state={state}
         reSummary={reSummary}
@@ -169,9 +206,8 @@ export const App: React.FC = () => {
         containerRef={pdfTemplateRef}
       />
 
-      {/* Toast Notification */}
       {toast && (
-        <div className="no-print fixed bottom-5 left-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-xl border text-xs sm:text-sm font-semibold transition-all bg-white border-slate-200 text-slate-800">
+        <div className="no-print fixed bottom-18 lg:bottom-5 left-4 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-semibold bg-white border-slate-200 text-slate-800">
           {toast.type === 'success' ? (
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           ) : (
