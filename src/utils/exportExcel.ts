@@ -1,0 +1,461 @@
+import ExcelJS from 'exceljs';
+import {
+  ComparisonSummary,
+  InvestmentSummary,
+  RealEstateSummary,
+  RISK_PROFILES,
+  SimulatorState,
+} from '../types/simulator';
+import { formatDateHebrew, formatDateISO } from './formatters';
+
+const CURRENCY_FMT = '#,##0" ₪"';
+const PERCENT_FMT = '0.0%';
+
+const HEADER_FILL: ExcelJS.Fill = {
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb: 'FF1E3A8A' },
+};
+
+const SUBHEADER_FILL: ExcelJS.Fill = {
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb: 'FFE0E7FF' },
+};
+
+const ZEBRA_FILL: ExcelJS.Fill = {
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb: 'FFF8FAFC' },
+};
+
+const TOTAL_FILL: ExcelJS.Fill = {
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb: 'FFECFDF5' },
+};
+
+const THIN_BORDER: Partial<ExcelJS.Borders> = {
+  top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+};
+
+function styleHeaderRow(row: ExcelJS.Row) {
+  row.height = 26;
+  row.eachCell((cell) => {
+    cell.fill = HEADER_FILL;
+    cell.font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };
+    cell.border = THIN_BORDER;
+  });
+}
+
+function styleBanner(ws: ExcelJS.Worksheet, title: string, subtitle: string, colCount: number) {
+  ws.mergeCells(1, 1, 1, colCount);
+  const titleCell = ws.getCell(1, 1);
+  titleCell.value = title;
+  titleCell.fill = HEADER_FILL;
+  titleCell.font = { name: 'Arial', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
+  titleCell.alignment = { horizontal: 'right', vertical: 'middle' };
+  ws.getRow(1).height = 32;
+
+  ws.mergeCells(2, 1, 2, colCount);
+  const subCell = ws.getCell(2, 1);
+  subCell.value = subtitle;
+  subCell.fill = SUBHEADER_FILL;
+  subCell.font = { name: 'Arial', size: 10, italic: true, color: { argb: 'FF1E3A8A' } };
+  subCell.alignment = { horizontal: 'right', vertical: 'middle' };
+  ws.getRow(2).height = 22;
+}
+
+function autoFitColumns(ws: ExcelJS.Worksheet, minWidth = 14, maxWidth = 34) {
+  ws.columns.forEach((col) => {
+    let maxLen = minWidth;
+    col.eachCell?.({ includeEmpty: false }, (cell) => {
+      if (Number(cell.row) <= 2) return; // skip merged banner
+      const val = cell.value;
+      const str = val === null || val === undefined ? '' : String(val);
+      const len = str.length + 5;
+      if (len > maxLen) maxLen = len;
+    });
+    col.width = Math.min(maxWidth, Math.max(minWidth, maxLen));
+  });
+}
+
+function styleDataCell(
+  cell: ExcelJS.Cell,
+  isZebra: boolean,
+  numFmt?: string,
+  bold = false
+) {
+  cell.font = { name: 'Arial', size: 10, bold, color: { argb: 'FF0F172A' } };
+  cell.alignment = { horizontal: 'right', vertical: 'middle' };
+  cell.border = THIN_BORDER;
+  if (isZebra) cell.fill = ZEBRA_FILL;
+  if (numFmt) cell.numFmt = numFmt;
+}
+
+export async function exportSimulationToExcel(
+  state: SimulatorState,
+  reSummary: RealEstateSummary,
+  invSummary: InvestmentSummary,
+  comparison: ComparisonSummary,
+  scenarioName: string
+): Promise<void> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'סימולטור החלטות פיננסיות';
+  wb.created = new Date();
+
+  const dateHebrew = formatDateHebrew();
+  const dateIso = formatDateISO();
+
+  const graceLabel =
+    state.realEstate.graceMode === 'none'
+      ? 'ללא גרייס'
+      : state.realEstate.graceMode === 'partial'
+        ? 'גרייס חלקי'
+        : 'גרייס מלא';
+
+  const taxLabel =
+    state.investment.taxTrack === 'real25'
+      ? 'מס רווחי הון ריאלי (25%)'
+      : state.investment.taxTrack === 'nominal15'
+        ? 'מס רווחי הון נומינלי (15%)'
+        : 'פטור ממס (0%)';
+
+  const riskLabel =
+    RISK_PROFILES.find((p) => p.id === state.investment.riskProfile)?.label ?? 'מותאם אישית';
+
+  const effectiveAncillary = state.realEstate.useAncillaryBreakdown
+    ? state.realEstate.ancillaryBreakdown.indexCost +
+      state.realEstate.ancillaryBreakdown.legalAdvisorCost +
+      state.realEstate.ancillaryBreakdown.acEquipmentCost
+    : state.realEstate.ancillaryCosts;
+
+  // =========================================================================
+  // SHEET 1: סיכום והשוואה
+  // =========================================================================
+  const ws1 = wb.addWorksheet('סיכום והשוואה', {
+    views: [{ rightToLeft: true }],
+  });
+
+  styleBanner(
+    ws1,
+    'סימולטור החלטות פיננסיות | דירה בהנחה מול שוק ההון — תקציר מנהלים',
+    `תרחיש: ${scenarioName}  |  תאריך הפקה: ${dateHebrew}  |  מצב השוואה: ${
+      comparison.mode === 'mirror' ? 'שקל מול שקל (הוגן)' : 'השוואה חופשית'
+    }`,
+    4
+  );
+
+  ws1.addRow([]);
+  const h1 = ws1.addRow(['מדד השוואה', 'נדל"ן (דירה בהנחה)', 'שוק ההון', 'הערות / פער']);
+  styleHeaderRow(h1);
+
+  const winnerText =
+    comparison.winner === 'realEstate'
+      ? 'נדל"ן מנצח'
+      : comparison.winner === 'capitalMarket'
+        ? 'שוק ההון מנצח'
+        : 'תיקו';
+
+  const kpiRows: [string, number | string, number | string, string, string?][] = [
+    [
+      'רווח נקי כולל אחרי מס',
+      Math.round(comparison.realEstateNetProfit),
+      Math.round(comparison.capitalMarketNetProfit),
+      `${winnerText} בפער של ${Math.round(comparison.profitGap).toLocaleString('he-IL')} ₪`,
+      CURRENCY_FMT,
+    ],
+    [
+      'שווי נטו / מזומן ביד ביציאה',
+      Math.round(comparison.realEstateExitValue),
+      Math.round(comparison.capitalMarketExitValue),
+      'לאחר סילוק משכנתא וניכוי מסים',
+      CURRENCY_FMT,
+    ],
+    [
+      'סה"כ כסף שיצא מהכיס',
+      Math.round(comparison.realEstateOutOfPocket),
+      Math.round(comparison.capitalMarketOutOfPocket),
+      comparison.mode === 'mirror' ? 'זהה בשני המסלולים' : 'לפי הגדרת כל טאב',
+      CURRENCY_FMT,
+    ],
+    [
+      'תשואה שנתית משוקללת (IRR)',
+      comparison.realEstateIrr / 100,
+      comparison.capitalMarketIrr / 100,
+      comparison.breakEvenStockReturn !== null
+        ? `נקודת איזון לשוק ההון: ${comparison.breakEvenStockReturn.toFixed(1)}% לשנה`
+        : '',
+      PERCENT_FMT,
+    ],
+    [
+      'מס משוער ביציאה',
+      Math.round(comparison.realEstateTax),
+      Math.round(comparison.capitalMarketTax),
+      state.realEstate.capitalGainsTaxExempt ? 'נדל"ן בפטור מס שבח' : 'כולל מס שבח 25%',
+      CURRENCY_FMT,
+    ],
+    [
+      'יחס החזר בנקאי (DTI)',
+      reSummary.dtiPercent / 100,
+      '-',
+      reSummary.dtiPercent > 40 ? 'חורג ממגבלת בנק ישראל (>40%)' : 'בטווח המותר',
+      PERCENT_FMT,
+    ],
+  ];
+
+  kpiRows.forEach((r, idx) => {
+    const row = ws1.addRow([r[0], r[1], r[2], r[3]]);
+    const isTotal = idx === 0;
+    row.eachCell((cell, colNum) => {
+      styleDataCell(
+        cell,
+        idx % 2 === 1,
+        colNum === 2 || colNum === 3
+          ? typeof cell.value === 'number'
+            ? r[4]
+            : undefined
+          : undefined,
+        isTotal || colNum === 1
+      );
+      if (isTotal) cell.fill = TOTAL_FILL;
+    });
+  });
+
+  ws1.addRow([]);
+  const hAssump = ws1.addRow([
+    'הנחות עסקת הנדל"ן',
+    'ערך',
+    'הנחות שוק ההון',
+    'ערך',
+  ]);
+  styleHeaderRow(hAssump);
+
+  const assumptionRows: [string, number | string, string | undefined, string, number | string, string | undefined][] = [
+    ['מחיר חוזה', state.realEstate.contractPrice, CURRENCY_FMT, 'הון התחלתי (טאב 2)', state.investment.initialLumpSum, CURRENCY_FMT],
+    ['שווי שוק נוכחי', state.realEstate.marketValue, CURRENCY_FMT, 'הפקדה חודשית (טאב 2)', state.investment.monthlyContribution, CURRENCY_FMT],
+    ['הון עצמי', state.realEstate.initialEquity, CURRENCY_FMT, 'אופק השקעה (שנים)', state.investment.horizonYears, undefined],
+    ['סכום משכנתא', state.realEstate.mortgageAmount, CURRENCY_FMT, 'פרופיל סיכון', riskLabel, undefined],
+    ['ריבית שנתית משוקללת', state.realEstate.annualInterestRate / 100, PERCENT_FMT, 'תשואה שנתית צפויה', state.investment.expectedAnnualReturn / 100, PERCENT_FMT],
+    ['מסלול גרייס', graceLabel, undefined, 'דמי ניהול מצבירה', state.investment.annualManagementFee / 100, PERCENT_FMT],
+    ['תקופת בנייה / השכרה (חודשים)', `${state.realEstate.constructionMonths} / ${state.realEstate.rentalMonths}`, undefined, 'מסלול מיסוי', taxLabel, undefined],
+    ['עליית ערך שנתית מגולמת', reSummary.impliedAnnualAppreciation / 100, PERCENT_FMT, 'אינפלציה שנתית משוערת', state.investment.annualInflation / 100, PERCENT_FMT],
+  ];
+
+  assumptionRows.forEach((r, idx) => {
+    const row = ws1.addRow([r[0], r[1], r[3], r[4]]);
+    styleDataCell(row.getCell(1), idx % 2 === 1, undefined, true);
+    styleDataCell(row.getCell(2), idx % 2 === 1, r[2]);
+    styleDataCell(row.getCell(3), idx % 2 === 1, undefined, true);
+    styleDataCell(row.getCell(4), idx % 2 === 1, r[5]);
+  });
+
+  autoFitColumns(ws1);
+
+  // =========================================================================
+  // SHEET 2: נדלן ומשכנתא - תזרים חודשי
+  // =========================================================================
+  const ws2 = wb.addWorksheet('נדלן ומשכנתא - תזרים חודשי', {
+    views: [{ rightToLeft: true }],
+  });
+
+  styleBanner(
+    ws2,
+    'ניתוח עסקת הנדל"ן והמשכנתא — לוח תזרים חודשי מלא',
+    `תרחיש: ${scenarioName} | תאריך: ${dateHebrew} | מסלול: ${graceLabel}`,
+    12
+  );
+
+  ws2.addRow([]);
+  const hAcc = ws2.addRow(['סיכום מאזן העסקה', 'סכום (₪)']);
+  styleHeaderRow(hAcc);
+
+  const accRows: [string, number][] = [
+    ['מחיר מכירה צפוי', Math.round(reSummary.expectedSalePrice)],
+    ['יתרת משכנתא לסילוק במכירה', -Math.round(reSummary.remainingBalanceAtExit)],
+    ['עלויות מכירה ומס שבח', -Math.round(state.realEstate.sellingCosts + reSummary.capitalGainsTax)],
+    ['מזומן נקי ביד במכירה', Math.round(reSummary.cashFromSale)],
+    ['הון עצמי התחלתי', -Math.round(state.realEstate.initialEquity)],
+    ['עלויות נלוות (מדד, עו"ד, מזגנים)', -Math.round(effectiveAncillary)],
+    ['תשלומי משכנתא וביטוח בבנייה', -Math.round(reSummary.totalConstructionMortgagePaid + reSummary.totalConstructionInsurance)],
+    ['פער שכירות מצטבר בהשכרה', Math.round(reSummary.totalRentalNetGap)],
+    ['רווח נקי כולל', Math.round(reSummary.netProfit)],
+  ];
+
+  accRows.forEach((r, idx) => {
+    const row = ws2.addRow(r);
+    const isTotal = idx === accRows.length - 1;
+    styleDataCell(row.getCell(1), idx % 2 === 1, undefined, isTotal || idx === 3);
+    styleDataCell(row.getCell(2), idx % 2 === 1, CURRENCY_FMT, isTotal || idx === 3);
+    if (isTotal) {
+      row.getCell(1).fill = TOTAL_FILL;
+      row.getCell(2).fill = TOTAL_FILL;
+    }
+  });
+
+  ws2.addRow([]);
+  const hSched = ws2.addRow([
+    'חודש',
+    'שלב',
+    'משכנתא משוכה מצטברת',
+    'תשלום ריבית',
+    'תשלום קרן',
+    'סה"כ החזר משכנתא',
+    'ביטוח משכנתא',
+    'שכירות נטו מהנכס',
+    'הכנסת משק בית',
+    'הוצאות משק בית',
+    'תזרים חודשי פנוי',
+    'יתרת משכנתא לסילוק',
+  ]);
+  styleHeaderRow(hSched);
+
+  reSummary.rows.forEach((m, idx) => {
+    const row = ws2.addRow([
+      m.month,
+      m.phase === 'construction' ? 'בנייה' : 'השכרה',
+      Math.round(m.cumulativeDrawn),
+      Math.round(m.interestPaid),
+      Math.round(m.principalPaid),
+      Math.round(m.mortgagePayment),
+      Math.round(m.insurancePaid),
+      Math.round(m.effectiveRent),
+      Math.round(m.householdIncome),
+      Math.round(m.householdExpenses),
+      Math.round(m.disposableCashFlow),
+      Math.round(m.remainingBalance),
+    ]);
+    row.eachCell((cell, colNum) => {
+      styleDataCell(cell, idx % 2 === 1, colNum >= 3 ? CURRENCY_FMT : undefined);
+    });
+  });
+
+  autoFitColumns(ws2, 13, 24);
+
+  // =========================================================================
+  // SHEET 3: שוק ההון - תחזית שנתית
+  // =========================================================================
+  const ws3 = wb.addWorksheet('שוק ההון - תחזית שנתית', {
+    views: [{ rightToLeft: true }],
+  });
+
+  styleBanner(
+    ws3,
+    'תחזית חיסכון והשקעה בשוק ההון — פירוט שנתי',
+    `פרופיל: ${riskLabel} | תשואה צפויה: ${state.investment.expectedAnnualReturn}% | מיסוי: ${taxLabel}`,
+    9
+  );
+
+  ws3.addRow([]);
+  const hInv = ws3.addRow([
+    'שנה',
+    'סך הפקדות מצטבר',
+    'יתרה ברוטו',
+    'רווח שנתי',
+    'מס משוער ביציאה',
+    'יתרה נטו (נומינלי)',
+    'כוח קנייה ריאלי',
+    'תרחיש פסימי (נטו)',
+    'תרחיש אופטימי (נטו)',
+  ]);
+  styleHeaderRow(hInv);
+
+  invSummary.years.forEach((y, idx) => {
+    const row = ws3.addRow([
+      y.year,
+      Math.round(y.cumulativeDeposited),
+      Math.round(y.grossBalance),
+      Math.round(y.annualGain),
+      Math.round(y.estimatedTaxAtExit),
+      Math.round(y.netBalanceNominal),
+      Math.round(y.netBalanceReal),
+      Math.round(y.pessimisticNetNominal),
+      Math.round(y.optimisticNetNominal),
+    ]);
+    const isLast = idx === invSummary.years.length - 1;
+    row.eachCell((cell, colNum) => {
+      styleDataCell(cell, idx % 2 === 1, colNum >= 2 ? CURRENCY_FMT : undefined, isLast);
+      if (isLast) cell.fill = TOTAL_FILL;
+    });
+  });
+
+  autoFitColumns(ws3, 15, 24);
+
+  // =========================================================================
+  // SHEET 4: השוואה ראש בראש
+  // =========================================================================
+  const ws4 = wb.addWorksheet('השוואה ראש בראש', {
+    views: [{ rightToLeft: true }],
+  });
+
+  styleBanner(
+    ws4,
+    'השוואה ראש-בראש — ציר זמן ומטריצת רגישות (3×3)',
+    `תרחיש: ${scenarioName} | תאריך: ${dateHebrew}`,
+    5
+  );
+
+  ws4.addRow([]);
+  const hMat = ws4.addRow([
+    'עליית ערך נדל"ן \\ תשואת שוק ההון',
+    ...comparison.stockReturnRates.map((r) => `${r}% לשנה`),
+  ]);
+  styleHeaderRow(hMat);
+
+  comparison.sensitivityMatrix.forEach((matRow, rIdx) => {
+    const row = ws4.addRow([
+      `${comparison.appreciationRates[rIdx]}% עלייה שנתית`,
+      ...matRow.map((c) => {
+        const w = c.winner === 'realEstate' ? 'דירה' : c.winner === 'capitalMarket' ? 'שוק ההון' : 'תיקו';
+        return `${w} (+${Math.round(Math.abs(c.difference)).toLocaleString('he-IL')} ₪)`;
+      }),
+    ]);
+    row.eachCell((cell, colNum) => {
+      styleDataCell(cell, rIdx % 2 === 1, undefined, colNum === 1);
+    });
+  });
+
+  ws4.addRow([]);
+  const hTime = ws4.addRow([
+    'חודש',
+    'רווח נקי נדל"ן',
+    'רווח נקי שוק ההון',
+    'פער (נדל"ן פחות שוק ההון)',
+    'מוביל',
+  ]);
+  styleHeaderRow(hTime);
+
+  comparison.timeline.forEach((pt, idx) => {
+    const diff = pt.realEstateNetProfit - pt.capitalMarketNetProfit;
+    const row = ws4.addRow([
+      pt.month,
+      pt.realEstateNetProfit,
+      pt.capitalMarketNetProfit,
+      diff,
+      diff > 100 ? 'נדל"ן' : diff < -100 ? 'שוק ההון' : 'תיקו',
+    ]);
+    row.eachCell((cell, colNum) => {
+      styleDataCell(cell, idx % 2 === 1, colNum >= 2 && colNum <= 4 ? CURRENCY_FMT : undefined);
+    });
+  });
+
+  autoFitColumns(ws4, 16, 28);
+
+  // Trigger Client-Side Blob Download
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `simulation-report-${dateIso}.xlsx`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}

@@ -1,0 +1,187 @@
+import React, { useMemo, useRef, useState } from 'react';
+import { CheckCircle2, AlertCircle } from 'lucide-react';
+import { ActiveTab } from './types/simulator';
+import { useSimulatorStorage } from './hooks/useSimulatorStorage';
+import { simulateRealEstate } from './utils/mortgageEngine';
+import { simulateInvestment } from './utils/investmentEngine';
+import { simulateComparison } from './utils/comparisonEngine';
+import { exportSimulationToExcel } from './utils/exportExcel';
+import { exportReportToPdf } from './utils/exportPdf';
+import { Header } from './components/Header';
+import { RealEstateTab } from './components/RealEstateTab';
+import { InvestmentTab } from './components/InvestmentTab';
+import { ComparisonTab } from './components/ComparisonTab';
+import { PdfReportTemplate } from './components/PdfReportTemplate';
+
+interface ToastState {
+  type: 'success' | 'error';
+  message: string;
+}
+
+export const App: React.FC = () => {
+  const {
+    state,
+    setState,
+    scenarios,
+    activeScenarioName,
+    saveScenario,
+    loadScenario,
+    deleteScenario,
+    resetToDefaults,
+  } = useSimulatorStorage();
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('realEstate');
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [toast, setToast] = useState<ToastState | null>(null);
+
+  const pdfTemplateRef = useRef<HTMLDivElement>(null);
+
+  const showToast = (type: 'success' | 'error', message: string) => {
+    setToast({ type, message });
+    window.setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev));
+    }, 3500);
+  };
+
+  // Pure reactive calculations
+  const reSummary = useMemo(() => simulateRealEstate(state.realEstate), [state.realEstate]);
+  const invSummary = useMemo(() => simulateInvestment(state.investment), [state.investment]);
+  const comparison = useMemo(
+    () =>
+      simulateComparison(
+        state.realEstate,
+        reSummary,
+        state.investment,
+        invSummary,
+        state.comparisonMode
+      ),
+    [state.realEstate, reSummary, state.investment, invSummary, state.comparisonMode]
+  );
+
+  const handleExportExcel = async () => {
+    setIsExportingExcel(true);
+    try {
+      await exportSimulationToExcel(
+        state,
+        reSummary,
+        invSummary,
+        comparison,
+        activeScenarioName
+      );
+      showToast('success', 'קובץ ה-Excel (.xlsx) הורד בהצלחה (4 גיליונות RTL)');
+    } catch (err) {
+      console.error(err);
+      showToast('error', 'אירעה שגיאה בייצוא קובץ ה-Excel');
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    if (!pdfTemplateRef.current) return;
+    setIsExportingPdf(true);
+    try {
+      await exportReportToPdf(pdfTemplateRef.current);
+      showToast('success', 'דוח ה-PDF הורד בהצלחה (3 עמודי A4)');
+    } catch (err) {
+      console.error(err);
+      showToast('error', 'אירעה שגיאה בייצוא דוח ה-PDF');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
+  const handlePrintPdf = () => {
+    window.print();
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
+      <Header
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        scenarios={scenarios}
+        activeScenarioName={activeScenarioName}
+        onSaveScenario={(name) => {
+          saveScenario(name);
+          showToast('success', `התרחיש "${name}" נשמר בהצלחה`);
+        }}
+        onLoadScenario={(id) => {
+          loadScenario(id);
+          showToast('success', 'התרחיש נטען בהצלחה');
+        }}
+        onDeleteScenario={(id) => {
+          deleteScenario(id);
+          showToast('success', 'התרחיש נמחק');
+        }}
+        onReset={() => {
+          resetToDefaults();
+          showToast('success', 'כל הנתונים אופסו לברירת המחדל');
+        }}
+        onExportExcel={handleExportExcel}
+        onExportPdf={handleExportPdf}
+        onPrintPdf={handlePrintPdf}
+        isExportingExcel={isExportingExcel}
+        isExportingPdf={isExportingPdf}
+      />
+
+      <main className="no-print flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
+        {activeTab === 'realEstate' && (
+          <RealEstateTab
+            inputs={state.realEstate}
+            summary={reSummary}
+            onChange={(realEstate) => setState((prev) => ({ ...prev, realEstate }))}
+          />
+        )}
+
+        {activeTab === 'investment' && (
+          <InvestmentTab
+            inputs={state.investment}
+            summary={invSummary}
+            onChange={(investment) => setState((prev) => ({ ...prev, investment }))}
+          />
+        )}
+
+        {activeTab === 'comparison' && (
+          <ComparisonTab
+            mode={state.comparisonMode}
+            onModeChange={(comparisonMode) =>
+              setState((prev) => ({ ...prev, comparisonMode }))
+            }
+            comparison={comparison}
+          />
+        )}
+      </main>
+
+      <footer className="no-print border-t border-slate-200/80 bg-white py-4 px-4 sm:px-6 text-center text-xs text-slate-500">
+        סימולטור החלטות פיננסיות | כל הנתונים נשמרים מקומית בדפדפן בלבד. החישובים הינם לצורכי
+        הדמיה והערכה ואינם מהווים ייעוץ השקעות, משכנתאות או מס.
+      </footer>
+
+      {/* Dedicated Hidden Print / PDF Template */}
+      <PdfReportTemplate
+        state={state}
+        reSummary={reSummary}
+        invSummary={invSummary}
+        comparison={comparison}
+        scenarioName={activeScenarioName}
+        containerRef={pdfTemplateRef}
+      />
+
+      {/* Toast Notification */}
+      {toast && (
+        <div className="no-print fixed bottom-5 left-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-xl border text-xs sm:text-sm font-semibold transition-all bg-white border-slate-200 text-slate-800">
+          {toast.type === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          ) : (
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          )}
+          <span>{toast.message}</span>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default App;
