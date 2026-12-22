@@ -9,9 +9,11 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
+  ReferenceLine,
 } from 'recharts';
-import { Landmark, HelpCircle, Info } from 'lucide-react';
+import { Landmark, HelpCircle, Info, Plus, Trash2, Sparkles } from 'lucide-react';
 import {
+  DepositStepUpRule,
   InvestmentInputs,
   InvestmentSummary,
   RISK_PROFILES,
@@ -42,6 +44,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
   const [hoveredTrackId, setHoveredTrackId] = useState<RiskProfileId | null>(null);
 
   const activePreset = RISK_PROFILES.find((p) => p.id === inputs.riskProfile);
+  const stepUps = inputs.depositStepUps ?? [];
 
   const update = <K extends keyof InvestmentInputs>(key: K, val: InvestmentInputs[K]) => {
     const next = { ...inputs, [key]: val };
@@ -53,6 +56,32 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
       next.riskProfile = 'custom';
     }
     onChange(next);
+  };
+
+  const addStepUpRule = () => {
+    const nextYear = Math.min(inputs.horizonYears, Math.max(2, stepUps.length + 2));
+    const newRule: DepositStepUpRule = {
+      id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timingType: 'year',
+      timingValue: nextYear,
+      mode: 'add',
+      amount: 1_000,
+    };
+    onChange({ ...inputs, depositStepUps: [...stepUps, newRule] });
+  };
+
+  const updateStepUpRule = (id: string, patch: Partial<DepositStepUpRule>) => {
+    onChange({
+      ...inputs,
+      depositStepUps: stepUps.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    });
+  };
+
+  const deleteStepUpRule = (id: string) => {
+    onChange({
+      ...inputs,
+      depositStepUps: stepUps.filter((r) => r.id !== id),
+    });
   };
 
   const selectRiskProfile = (id: RiskProfileId) => {
@@ -94,9 +123,11 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
     const profit = Math.max(0, netVal - deposits);
     return {
       year: `שנה ${y.year}`,
+      yearNum: y.year,
       deposits: Math.round(deposits),
       profit: Math.round(profit),
       totalNet: Math.round(netVal),
+      monthlyAtYearEnd: Math.round(y.monthlyContributionAtYearEnd),
     };
   });
 
@@ -116,9 +147,8 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* RIGHT COLUMN: Progressive Disclosure Controls (40%) */}
+        {/* RIGHT COLUMN: Controls (40%) */}
         <div className="lg:col-span-5 space-y-4">
-          {/* Core Controls Card */}
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5 space-y-5">
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
               <div>
@@ -143,7 +173,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
             />
 
             <SliderInput
-              label="הפקדה חודשית"
+              label="הפקדה חודשית התחלתית"
               value={inputs.monthlyContribution}
               onChange={(v) => update('monthlyContribution', v)}
               min={0}
@@ -151,6 +181,148 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
               step={250}
               unit="₪"
             />
+
+            {/* Part 1: Flexible Multi-Period Deposit Increases & Annual Escalator */}
+            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800">
+                  מדרגות הגדלת הפקדה חודשית
+                </span>
+                <button
+                  type="button"
+                  onClick={addStepUpRule}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>הוסף הגדלת הפקדה עתידית</span>
+                </button>
+              </div>
+
+              {stepUps.length > 0 && (
+                <div className="space-y-2">
+                  {stepUps.map((rule) => (
+                    <div
+                      key={rule.id}
+                      className="p-2.5 rounded-xl bg-white border border-slate-200/80 space-y-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-slate-500">החל מ:</span>
+                          <select
+                            value={rule.timingType}
+                            onChange={(e) =>
+                              updateStepUpRule(rule.id, {
+                                timingType: e.target.value as 'year' | 'month',
+                                timingValue: e.target.value === 'year' ? 2 : 13,
+                              })
+                            }
+                            className="text-[11px] font-semibold border border-slate-200 rounded-lg px-1.5 py-1 bg-slate-50"
+                          >
+                            <option value="year">שנה</option>
+                            <option value="month">חודש</option>
+                          </select>
+                          <input
+                            type="number"
+                            min={1}
+                            max={rule.timingType === 'year' ? inputs.horizonYears : inputs.horizonYears * 12}
+                            value={rule.timingValue}
+                            onChange={(e) =>
+                              updateStepUpRule(rule.id, {
+                                timingValue: Math.max(1, Number(e.target.value) || 1),
+                              })
+                            }
+                            className="w-14 text-[11px] font-bold text-center border border-slate-200 rounded-lg py-1 tabular-nums"
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => deleteStepUpRule(rule.id)}
+                          aria-label="מחק מדרגת הפקדה"
+                          className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-100 rounded-lg shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => updateStepUpRule(rule.id, { mode: 'add' })}
+                            className={`px-2 py-1 text-[11px] font-semibold rounded-md ${
+                              rule.mode === 'add'
+                                ? 'bg-white text-indigo-700 shadow-2xs'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            תוספת (+₪)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateStepUpRule(rule.id, { mode: 'set' })}
+                            className={`px-2 py-1 text-[11px] font-semibold rounded-md ${
+                              rule.mode === 'set'
+                                ? 'bg-white text-indigo-700 shadow-2xs'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            קבע סכום (=₪)
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateStepUpRule(rule.id, {
+                                amount: Math.max(0, rule.amount - 250),
+                              })
+                            }
+                            className="w-6 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
+                          >
+                            -
+                          </button>
+                          <input
+                            type="number"
+                            min={0}
+                            step={250}
+                            value={rule.amount}
+                            onChange={(e) =>
+                              updateStepUpRule(rule.id, {
+                                amount: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="w-20 text-xs font-bold text-left px-2 py-1 border border-slate-200 rounded-lg tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateStepUpRule(rule.id, { amount: rule.amount + 250 })
+                            }
+                            className="w-6 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <SliderInput
+                label="הגדלה שנתית אוטומטית באחוזים"
+                value={inputs.annualEscalatorPercent}
+                onChange={(v) => update('annualEscalatorPercent', v)}
+                min={0}
+                max={10}
+                step={0.5}
+                unit="%"
+                compact
+                tooltip="מגדיל אוטומטית את ההפקדה החודשית בכל 12 חודשים (למשל בהתאמה לעליית שכר)."
+              />
+            </div>
 
             <div className="space-y-2">
               <SliderInput
@@ -180,13 +352,11 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
               </div>
             </div>
 
-            {/* 9 Israeli Investment Tracks Selector (Compact 2-Column Grid) */}
+            {/* 9 Israeli Investment Tracks Selector */}
             <div className="space-y-2 pt-2 border-t border-slate-100">
-              <div className="flex items-center justify-between">
-                <label className="text-[13px] sm:text-sm font-semibold text-slate-700">
-                  מסלול השקעה (בנצ׳מרק ישראל, דצמ׳ 2026)
-                </label>
-              </div>
+              <label className="text-[13px] sm:text-sm font-semibold text-slate-700 block">
+                מסלול השקעה (בנצ׳מרק ישראל, דצמ׳ 2026)
+              </label>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 {RISK_PROFILES.map((profile) => {
@@ -218,7 +388,6 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                         </div>
                       </button>
 
-                      {/* Basis Tooltip Button */}
                       <button
                         type="button"
                         aria-label={`מקור נתונים - ${profile.label}`}
@@ -263,10 +432,10 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
             />
           </div>
 
-          {/* Closed Accordion by Default: Tax, Inflation, Fees & Step-Up */}
+          {/* Closed Accordion by Default: Tax, Inflation, Fees */}
           <AccordionSection
             title="הגדרות מס, אינפלציה ודמי ניהול"
-            subtitle="מס רווחי הון, עמלות והגדלת הפקדה עתידית"
+            subtitle="מס רווחי הון, עמלות ותצוגה ריאלית"
             icon={<Landmark className="w-4 h-4" />}
             defaultOpen={false}
             summaryPill={`${taxShortLabel} | ${inputs.annualManagementFee}% דמי ניהול`}
@@ -343,30 +512,6 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
               compact
             />
 
-            <SliderInput
-              label="הגדלת הפקדה עתידית (אופציונלי)"
-              value={inputs.futureStepUpAmount}
-              onChange={(v) => update('futureStepUpAmount', v)}
-              min={0}
-              max={15_000}
-              step={250}
-              unit="₪"
-              compact
-            />
-
-            {inputs.futureStepUpAmount > 0 && (
-              <SliderInput
-                label="החל מחודש"
-                value={inputs.futureStepUpMonth}
-                onChange={(v) => update('futureStepUpMonth', Math.max(1, Math.round(v)))}
-                min={1}
-                max={120}
-                step={1}
-                unit="חודש"
-                compact
-              />
-            )}
-
             <div className="pt-1">
               <label className="text-xs font-semibold text-slate-700 block mb-1.5">
                 תצוגת ערכים
@@ -395,13 +540,13 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
           </AccordionSection>
         </div>
 
-        {/* LEFT COLUMN: Calm 2-Tier Sticky Dashboard (60%) */}
+        {/* LEFT COLUMN: Sticky Dashboard (60%) */}
         <div
           ref={chartsSectionRef}
           className="lg:col-span-7 space-y-5 lg:sticky lg:top-20"
         >
-          {/* TIER 1: Single Calm Hero Card */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-6">
+          {/* TIER 1: Hero Card + Live Deposit Increase Impact Insight */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-6 space-y-3.5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="text-xs font-semibold text-slate-500">
@@ -422,6 +567,19 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                   : `ריאלי: ${formatCompactILS(summary.netFinalBalanceReal)}`}
               </span>
             </div>
+
+            {summary.increaseImpact.hasIncreases && (
+              <div className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200/80 text-xs text-emerald-900 tabular-nums">
+                <Sparkles className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <span>
+                  הגדלת ההפקדות הוסיפה{' '}
+                  <strong>{formatILS(summary.increaseImpact.extraDeposited)}</strong> להפקדות
+                  והניבה עוד <strong>{formatILS(summary.increaseImpact.extraNetProfit)}</strong> רווח
+                  נקי (סה&quot;כ תוספת של{' '}
+                  <strong>{formatILS(summary.increaseImpact.totalExtraWealth)}</strong> בתיק).
+                </span>
+              </div>
+            )}
           </div>
 
           {/* TIER 2: 3 Compact Secondary Metrics */}
@@ -448,7 +606,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
             </div>
           </div>
 
-          {/* Single Clean Visualization Card with Pill View-Switchers */}
+          {/* Visualization Card */}
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-5 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -495,7 +653,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart
                     data={growthChartData}
-                    margin={{ top: 10, right: 14, left: 6, bottom: 5 }}
+                    margin={{ top: 14, right: 14, left: 6, bottom: 5 }}
                   >
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                     <XAxis
@@ -522,6 +680,10 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                           >
                             <div className="font-bold text-slate-900">{d.year}</div>
                             <div className="flex justify-between gap-4">
+                              <span className="text-slate-500">הפקדה חודשית:</span>
+                              <span className="font-semibold">{formatILS(d.monthlyAtYearEnd)}</span>
+                            </div>
+                            <div className="flex justify-between gap-4">
                               <span className="text-slate-500">סך הפקדות:</span>
                               <span className="font-semibold">{formatILS(d.deposits)}</span>
                             </div>
@@ -541,6 +703,20 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                         );
                       }}
                     />
+                    {summary.increaseImpact.stepUpYears.map((yr) => (
+                      <ReferenceLine
+                        key={yr}
+                        x={`שנה ${yr}`}
+                        stroke="#4F46E5"
+                        strokeDasharray="3 3"
+                        label={{
+                          value: 'הגדלת הפקדה',
+                          position: 'insideTopRight',
+                          fill: '#4338CA',
+                          fontSize: 10,
+                        }}
+                      />
+                    ))}
                     <Area
                       type="monotone"
                       dataKey="deposits"
@@ -639,32 +815,38 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
 
             {chartView === 'table' && (
               <div className="overflow-x-auto max-h-96 overflow-y-auto">
-                <table className="w-full text-xs text-right border-collapse tabular-nums">
+                <table className="w-full text-xs text-right border-collapse tabular-nums whitespace-nowrap">
                   <thead className="sticky top-0 bg-slate-50">
                     <tr className="text-slate-600 border-b border-slate-200">
-                      <th className="py-2.5 px-3 font-bold">שנה</th>
-                      <th className="py-2.5 px-3 font-bold">סך הפקדות</th>
-                      <th className="py-2.5 px-3 font-bold">יתרה ברוטו</th>
-                      <th className="py-2.5 px-3 font-bold">מס משוער</th>
-                      <th className="py-2.5 px-3 font-bold">נטו (נומינלי)</th>
-                      <th className="py-2.5 px-3 font-bold">נטו (ריאלי)</th>
+                      <th className="py-2.5 px-2.5 font-bold">שנה</th>
+                      <th className="py-2.5 px-2.5 font-bold">הפקדה שנתית</th>
+                      <th className="py-2.5 px-2.5 font-bold">סך הפקדות</th>
+                      <th className="py-2.5 px-2.5 font-bold">יתרה ברוטו</th>
+                      <th className="py-2.5 px-2.5 font-bold">מס משוער</th>
+                      <th className="py-2.5 px-2.5 font-bold">נטו (נומינלי)</th>
+                      <th className="py-2.5 px-2.5 font-bold">נטו (ריאלי)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {summary.years.map((row) => (
                       <tr key={row.year} className="hover:bg-slate-50/70">
-                        <td className="py-2 px-3 font-bold text-slate-800">שנה {row.year}</td>
-                        <td className="py-2 px-3 text-slate-700">
+                        <td className="py-2 px-2.5 font-bold text-slate-800">שנה {row.year}</td>
+                        <td className="py-2 px-2.5 text-slate-600">
+                          {formatILS(row.annualDeposits)}
+                        </td>
+                        <td className="py-2 px-2.5 text-slate-700">
                           {formatILS(row.cumulativeDeposited)}
                         </td>
-                        <td className="py-2 px-3 text-slate-800">{formatILS(row.grossBalance)}</td>
-                        <td className="py-2 px-3 text-rose-600">
+                        <td className="py-2 px-2.5 text-slate-800">
+                          {formatILS(row.grossBalance)}
+                        </td>
+                        <td className="py-2 px-2.5 text-rose-600">
                           {formatILS(row.estimatedTaxAtExit)}
                         </td>
-                        <td className="py-2 px-3 font-bold text-indigo-700">
+                        <td className="py-2 px-2.5 font-bold text-indigo-700">
                           {formatILS(row.netBalanceNominal)}
                         </td>
-                        <td className="py-2 px-3 text-slate-600">
+                        <td className="py-2 px-2.5 text-slate-600">
                           {formatILS(row.netBalanceReal)}
                         </td>
                       </tr>
@@ -677,7 +859,6 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
         </div>
       </div>
 
-      {/* Data Transparency & Methodology Drawer */}
       <MethodologyDrawer />
     </div>
   );

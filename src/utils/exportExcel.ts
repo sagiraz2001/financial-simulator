@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import {
   ComparisonSummary,
+  HoldVsSellSummary,
   InvestmentSummary,
   RealEstateSummary,
   RISK_PROFILES,
@@ -102,6 +103,7 @@ export async function exportSimulationToExcel(
   reSummary: RealEstateSummary,
   invSummary: InvestmentSummary,
   comparison: ComparisonSummary,
+  holdSummary: HoldVsSellSummary,
   scenarioName: string
 ): Promise<void> {
   const wb = new ExcelJS.Workbook();
@@ -340,6 +342,36 @@ export async function exportSimulationToExcel(
     });
     ws2.addRow([]);
   }
+
+  // Hold vs. Sell Summary Table (Exit vs 10y/15y/20y/30y)
+  const hHold = ws2.addRow([
+    'אופק החזקה',
+    'שנה',
+    'שווי נכס',
+    'יתרת משכנתא',
+    'שכירות חודשית',
+    'פער / עודף חודשי',
+    'רווח מצטבר (החזקה)',
+    'מכירה מיד + שוק ההון',
+  ]);
+  styleHeaderRow(hHold);
+  holdSummary.rows.forEach((hr, idx) => {
+    const r = ws2.addRow([
+      hr.label,
+      hr.calendarYear,
+      Math.round(hr.propertyValue),
+      Math.round(hr.remainingMortgage),
+      Math.round(hr.monthlyRentAtHorizon),
+      Math.round(hr.monthlyNetCashFlowAtHorizon),
+      Math.round(hr.cumulativeHoldNetProfit),
+      Math.round(hr.sellAndInvestNetProfit),
+    ]);
+    r.eachCell((cell, colNum) => {
+      styleDataCell(cell, idx % 2 === 1, colNum >= 3 ? CURRENCY_FMT : undefined, colNum === 1);
+    });
+  });
+  ws2.addRow([]);
+
   const hSched = ws2.addRow([
     'חודש',
     'תאריך',
@@ -397,6 +429,7 @@ export async function exportSimulationToExcel(
   ws3.addRow([]);
   const hInv = ws3.addRow([
     'שנה',
+    'הפקדה שנתית',
     'סך הפקדות מצטבר',
     'יתרה ברוטו',
     'רווח שנתי',
@@ -411,6 +444,7 @@ export async function exportSimulationToExcel(
   invSummary.years.forEach((y, idx) => {
     const row = ws3.addRow([
       y.year,
+      Math.round(y.annualDeposits),
       Math.round(y.cumulativeDeposited),
       Math.round(y.grossBalance),
       Math.round(y.annualGain),

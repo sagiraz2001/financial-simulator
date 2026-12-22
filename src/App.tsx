@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { CheckCircle2, AlertCircle } from 'lucide-react';
 import { ActiveTab } from './types/simulator';
 import { useSimulatorStorage } from './hooks/useSimulatorStorage';
-import { simulateRealEstate } from './utils/mortgageEngine';
+import { simulateHoldVsSell, simulateRealEstate } from './utils/mortgageEngine';
 import { simulateInvestment } from './utils/investmentEngine';
 import { simulateComparison } from './utils/comparisonEngine';
 import { exportSimulationToExcel } from './utils/exportExcel';
@@ -49,6 +49,10 @@ export const App: React.FC = () => {
 
   const reSummary = useMemo(() => simulateRealEstate(state.realEstate), [state.realEstate]);
   const invSummary = useMemo(() => simulateInvestment(state.investment), [state.investment]);
+  const holdSummary = useMemo(
+    () => simulateHoldVsSell(state.realEstate, reSummary, state.investment),
+    [state.realEstate, reSummary, state.investment]
+  );
   const comparison = useMemo(
     () =>
       simulateComparison(
@@ -69,6 +73,7 @@ export const App: React.FC = () => {
         reSummary,
         invSummary,
         comparison,
+        holdSummary,
         activeScenarioName
       );
       showToast('success', 'קובץ ה-Excel (.xlsx) הורד בהצלחה (4 גיליונות RTL)');
@@ -161,6 +166,8 @@ export const App: React.FC = () => {
           <RealEstateTab
             inputs={state.realEstate}
             summary={reSummary}
+            holdSummary={holdSummary}
+            invInputs={state.investment}
             onChange={(realEstate) => setState((prev) => ({ ...prev, realEstate }))}
             chartsSectionRef={chartsSectionRef}
           />
@@ -182,6 +189,15 @@ export const App: React.FC = () => {
               setState((prev) => ({ ...prev, comparisonMode }))
             }
             comparison={comparison}
+            realEstateTotalYears={reSummary.totalYears}
+            investmentHorizonYears={state.investment.horizonYears}
+            onSyncInvestmentHorizon={(years) => {
+              setState((prev) => ({
+                ...prev,
+                investment: { ...prev.investment, horizonYears: years },
+              }));
+              showToast('success', `תקופת שוק ההון הותאמה ל-${years} שנים`);
+            }}
           />
         )}
       </main>
@@ -191,16 +207,14 @@ export const App: React.FC = () => {
       </footer>
 
       {mobileBarProps && (
-        <MobileSummaryBar
-          {...mobileBarProps}
-          onScrollToCharts={scrollToCharts}
-        />
+        <MobileSummaryBar {...mobileBarProps} onScrollToCharts={scrollToCharts} />
       )}
 
       <PdfReportTemplate
         state={state}
         reSummary={reSummary}
         invSummary={invSummary}
+        holdSummary={holdSummary}
         comparison={comparison}
         scenarioName={activeScenarioName}
         containerRef={pdfTemplateRef}

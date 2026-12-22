@@ -1,4 +1,5 @@
 import {
+  DepositIncreaseImpact,
   InvestmentInputs,
   InvestmentMonthPoint,
   InvestmentSummary,
@@ -18,9 +19,79 @@ export interface SingleTrackResult {
 }
 
 /**
+ * Builds the exact monthly deposit series (index 0 = initial lump sum, indices 1..N = monthly contributions)
+ * supporting multiple scheduled step-up rules (+₪ or =₪ by year or month) and an annual % escalator.
+ */
+export function buildInvestmentDepositsSeries(inputs: InvestmentInputs): {
+  deposits: number[];
+  stepUpYears: number[];
+} {
+  const horizonYears = Math.max(1, Math.round(inputs.horizonYears));
+  const totalMonths = horizonYears * 12;
+  const deposits: number[] = new Array(totalMonths + 1).fill(0);
+  deposits[0] = Math.max(0, inputs.initialLumpSum);
+
+  const rules = Array.isArray(inputs.depositStepUps) ? inputs.depositStepUps : [];
+  const rulesByMonth = new Map<number, typeof rules>();
+  const stepUpYearSet = new Set<number>();
+
+  for (const rule of rules) {
+    const targetMonth =
+      rule.timingType === 'year'
+        ? Math.max(1, (Math.round(rule.timingValue) - 1) * 12 + 1)
+        : Math.max(1, Math.round(rule.timingValue));
+    if (targetMonth <= totalMonths) {
+      const existing = rulesByMonth.get(targetMonth) ?? [];
+      existing.push(rule);
+      rulesByMonth.set(targetMonth, existing);
+      stepUpYearSet.add(Math.ceil(targetMonth / 12));
+    }
+  }
+
+  const escalatorFactor = 1 + Math.max(0, inputs.annualEscalatorPercent || 0) / 100;
+  let currentMonthly = Math.max(0, inputs.monthlyContribution);
+
+  for (let m = 1; m <= totalMonths; m++) {
+    // Annual percentage escalator applies at the start of Year 2, 3, ... (months 13, 25, ...)
+    if (m > 1 && (m - 1) % 12 === 0 && escalatorFactor > 1) {
+      currentMonthly *= escalatorFactor;
+    }
+
+    // Apply scheduled multi-period step-up rules for this month
+    const monthRules = rulesByMonth.get(m);
+    if (monthRules) {
+      for (const r of monthRules) {
+        if (r.mode === 'add') {
+          currentMonthly = Math.max(0, currentMonthly + r.amount);
+        } else {
+          currentMonthly = Math.max(0, r.amount);
+        }
+      }
+    }
+
+    // Backwards compatibility for legacy single step-up field if no rules exist
+    if (
+      rules.length === 0 &&
+      inputs.futureStepUpAmount > 0 &&
+      m === Math.max(1, Math.round(inputs.futureStepUpMonth))
+    ) {
+      currentMonthly = Math.max(0, currentMonthly + inputs.futureStepUpAmount);
+      stepUpYearSet.add(Math.ceil(m / 12));
+    }
+
+    deposits[m] = currentMonthly;
+  }
+
+  return {
+    deposits,
+    stepUpYears: Array.from(stepUpYearSet).sort((a, b) => a - b),
+  };
+}
+
+/**
  * Calculates Israeli capital gains tax at exit per Israeli Tax Authority rules:
  * - real25: 25% on real gains above per-deposit CPI-indexed cost basis, capped at nominal gain (never negative).
- * - nominal15: 15% on nominal gains (unlinked shekel deposits).
+ * - nominal15: 15% on positive nominal gains (unlinked shekel deposits).
  * - exempt: 0% (Keren Hishtalmut / Kupat Gemel exempt track).
  */
 export function computeIsraeliCapitalGainsTax(
@@ -37,7 +108,6 @@ export function computeIsraeliCapitalGainsTax(
     return nominalGain * 0.15;
   }
 
-  // real25: cap real taxable gain at nominal gain; never tax negative real gain
   const realGain = Math.max(0, grossBalance - indexedCostBasis);
   const taxableGain = Math.min(nominalGain, realGain);
   return taxableGain * 0.25;
@@ -45,11 +115,9 @@ export function computeIsraeliCapitalGainsTax(
 
 /**
  * Simulates a single monthly-compounding capital market path given arbitrary monthly cash flows.
- * - Index 0 of depositsByMonth = initial lump sum at Month 0.
- * - Indices 1..N = monthly contribution (positive) or withdrawal (negative) at Month k.
- * - Uses exact effective monthly compounding:
+ * Uses exact effective monthly compounding:
  *   monthlyNetFactor = Math.pow(1 + R, 1 / 12) * Math.pow(1 - F, 1 / 12)
- * - Uses exact per-deposit CPI inflation indexing for Israeli 25% real capital gains tax.
+ * Uses exact per-deposit CPI inflation indexing for Israeli 25% real capital gains tax.
  */
 export function simulateCashFlowPortfolio(
   depositsByMonth: number[],
@@ -78,17 +146,14 @@ export function simulateCashFlowPortfolio(
   const months: InvestmentMonthPoint[] = [];
 
   for (let m = 1; m <= totalMonths; m++) {
-    // 1. Compound existing balance by 1 effective month of return & annual management fee
     const balanceAfterGross = balance * monthlyGrossFactor;
     const balanceAfterFee = balanceAfterGross * monthlyFeeRetention;
     const mgmtFeeThisMonth = Math.max(0, balanceAfterGross - balanceAfterFee);
     balance = Math.max(0, balanceAfterFee);
     totalFeesPaid += mgmtFeeThisMonth;
 
-    // 2. Index existing cost basis by 1 month of CPI inflation
     indexedCostBasis *= monthlyInflationFactor;
 
-    // 3. Apply month m deposit (or withdrawal if negative in mirror mode)
     const flow = depositsByMonth[m] ?? 0;
     if (flow > 0) {
       const depFee = flow * (depositFeePercent / 100);
@@ -116,6 +181,7 @@ export function simulateCashFlowPortfolio(
 
     months.push({
       month: m,
+      monthlyDeposit: flow,
       cumulativeDeposited: totalDeposited,
       indexedCostBasis,
       grossBalance: balance,
@@ -142,15 +208,7 @@ export function simulateCashFlowPortfolio(
 
 export function simulateInvestment(inputs: InvestmentInputs): InvestmentSummary {
   const horizonYears = Math.max(1, Math.round(inputs.horizonYears));
-  const totalMonths = horizonYears * 12;
-
-  const deposits: number[] = new Array(totalMonths + 1).fill(0);
-  deposits[0] = inputs.initialLumpSum;
-  for (let m = 1; m <= totalMonths; m++) {
-    deposits[m] =
-      inputs.monthlyContribution +
-      (m >= inputs.futureStepUpMonth ? inputs.futureStepUpAmount : 0);
-  }
+  const { deposits, stepUpYears } = buildInvestmentDepositsSeries(inputs);
 
   const base = simulateCashFlowPortfolio(
     deposits,
@@ -182,6 +240,47 @@ export function simulateInvestment(inputs: InvestmentInputs): InvestmentSummary 
     inputs.annualInflation
   );
 
+  // Silent baseline comparison when any step-up or annual escalator is active
+  const hasIncreases =
+    (inputs.depositStepUps?.length ?? 0) > 0 ||
+    (inputs.annualEscalatorPercent || 0) > 0 ||
+    (inputs.futureStepUpAmount || 0) > 0;
+
+  let increaseImpact: DepositIncreaseImpact = {
+    hasIncreases: false,
+    extraDeposited: 0,
+    extraNetProfit: 0,
+    totalExtraWealth: 0,
+    stepUpYears,
+  };
+
+  if (hasIncreases) {
+    const { deposits: baselineDeposits } = buildInvestmentDepositsSeries({
+      ...inputs,
+      depositStepUps: [],
+      annualEscalatorPercent: 0,
+      futureStepUpAmount: 0,
+    });
+    const baseline = simulateCashFlowPortfolio(
+      baselineDeposits,
+      inputs.expectedAnnualReturn,
+      inputs.annualManagementFee,
+      inputs.depositFee,
+      inputs.taxTrack,
+      inputs.annualInflation
+    );
+    const extraDeposited = base.totalDeposited - baseline.totalDeposited;
+    const totalExtraWealth = base.netFinalBalanceNominal - baseline.netFinalBalanceNominal;
+    const extraNetProfit = totalExtraWealth - extraDeposited;
+    increaseImpact = {
+      hasIncreases: Math.abs(extraDeposited) > 1 || Math.abs(totalExtraWealth) > 1,
+      extraDeposited,
+      extraNetProfit,
+      totalExtraWealth,
+      stepUpYears,
+    };
+  }
+
   const years: InvestmentYearRow[] = [];
   for (let y = 1; y <= horizonYears; y++) {
     const idx = y * 12 - 1;
@@ -197,6 +296,8 @@ export function simulateInvestment(inputs: InvestmentInputs): InvestmentSummary 
 
     years.push({
       year: y,
+      annualDeposits,
+      monthlyContributionAtYearEnd: cur.monthlyDeposit,
       cumulativeDeposited: cur.cumulativeDeposited,
       indexedCostBasis: cur.indexedCostBasis,
       grossBalance: cur.grossBalance,
@@ -246,5 +347,6 @@ export function simulateInvestment(inputs: InvestmentInputs): InvestmentSummary 
       ? optimistic.netFinalBalanceReal
       : optimistic.netFinalBalanceNominal,
     annualizedNetCagr,
+    increaseImpact,
   };
 }

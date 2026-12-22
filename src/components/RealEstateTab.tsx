@@ -25,6 +25,8 @@ import {
 import {
   ContractMilestone,
   GraceMode,
+  HoldVsSellSummary,
+  InvestmentInputs,
   RealEstateInputs,
   RealEstateSummary,
   ScheduleMode,
@@ -34,19 +36,25 @@ import { SliderInput } from './SliderInput';
 import { MonthYearInput } from './MonthYearInput';
 import { AccordionSection } from './AccordionSection';
 import { MethodologyDrawer } from './MethodologyDrawer';
+import { MaaravaProfileDrawer } from './MaaravaProfileDrawer';
+import { HoldVsSellView } from './HoldVsSellView';
 
 interface RealEstateTabProps {
   inputs: RealEstateInputs;
   summary: RealEstateSummary;
+  holdSummary: HoldVsSellSummary;
+  invInputs: InvestmentInputs;
   onChange: (updated: RealEstateInputs) => void;
   chartsSectionRef?: React.RefObject<HTMLDivElement | null>;
 }
 
-type ReChartView = 'cashflow' | 'breakdown' | 'tranches';
+type ReChartView = 'cashflow' | 'breakdown' | 'tranches' | 'holdVsSell';
 
 export const RealEstateTab: React.FC<RealEstateTabProps> = ({
   inputs,
   summary,
+  holdSummary,
+  invInputs,
   onChange,
   chartsSectionRef,
 }) => {
@@ -105,22 +113,59 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
     });
   };
 
-  const applyQuickScenario = (preset: 'base' | 'conservative' | 'optimistic' | 'stress') => {
+  const applyQuickScenario = (
+    preset: 'base' | 'conservative' | 'optimistic' | 'stress' | 'maaravaGradual' | 'maaravaFlood'
+  ) => {
     if (preset === 'base') {
       onChange({
         ...inputs,
         salePriceMode: 'appreciation',
         annualAppreciation: 2.0,
         annualInterestRate: 4.7,
+        expectedRent: 5_500,
+        handoverSoftnessEnabled: false,
+        salePriceWaveDiscountPercent: 0,
       });
     } else if (preset === 'conservative') {
-      onChange({ ...inputs, salePriceMode: 'appreciation', annualAppreciation: 0 });
+      onChange({
+        ...inputs,
+        salePriceMode: 'appreciation',
+        annualAppreciation: 0,
+        salePriceWaveDiscountPercent: 0,
+      });
     } else if (preset === 'optimistic') {
-      onChange({ ...inputs, salePriceMode: 'appreciation', annualAppreciation: 4.0 });
+      onChange({
+        ...inputs,
+        salePriceMode: 'appreciation',
+        annualAppreciation: 4.0,
+        salePriceWaveDiscountPercent: 0,
+      });
     } else if (preset === 'stress') {
       onChange({
         ...inputs,
         annualInterestRate: Number((inputs.annualInterestRate + 1.0).toFixed(2)),
+      });
+    } else if (preset === 'maaravaGradual') {
+      onChange({
+        ...inputs,
+        salePriceMode: 'appreciation',
+        annualAppreciation: 2.0,
+        expectedRent: 5_200,
+        handoverSoftnessEnabled: true,
+        handoverSoftnessDiscountPercent: 15,
+        handoverSoftnessExtraVacantMonths: 1,
+        salePriceWaveDiscountPercent: 0,
+      });
+    } else if (preset === 'maaravaFlood') {
+      onChange({
+        ...inputs,
+        salePriceMode: 'appreciation',
+        annualAppreciation: 2.0,
+        expectedRent: 5_200,
+        handoverSoftnessEnabled: true,
+        handoverSoftnessDiscountPercent: 15,
+        handoverSoftnessExtraVacantMonths: 1,
+        salePriceWaveDiscountPercent: 8,
       });
     }
   };
@@ -244,20 +289,36 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     : 'לוח פעימות שוות'}
                 </p>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 {[
                   { id: 'conservative', label: '0%' },
                   { id: 'base', label: '2%' },
                   { id: 'optimistic', label: '4%' },
                   { id: 'stress', label: '+1% ריבית' },
+                  { id: 'maaravaGradual', label: 'מערבא — אכלוס הדרגתי' },
+                  { id: 'maaravaFlood', label: 'הצפת שכונה (-8%)' },
                 ].map((p) => (
                   <button
                     key={p.id}
                     type="button"
                     onClick={() =>
-                      applyQuickScenario(p.id as 'base' | 'conservative' | 'optimistic' | 'stress')
+                      applyQuickScenario(
+                        p.id as
+                          | 'base'
+                          | 'conservative'
+                          | 'optimistic'
+                          | 'stress'
+                          | 'maaravaGradual'
+                          | 'maaravaFlood'
+                      )
                     }
-                    className="px-2 py-1 text-[11px] font-semibold rounded-lg bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-600 transition-colors"
+                    className={`px-2 py-1 text-[11px] font-semibold rounded-lg transition-colors ${
+                      p.id === 'maaravaFlood'
+                        ? 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        : p.id === 'maaravaGradual'
+                          ? 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                          : 'bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-600'
+                    }`}
                   >
                     {p.label}
                   </button>
@@ -704,6 +765,51 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               step={1}
               unit="%"
             />
+
+            {/* Part 3: Ma'arava Handover Softness Toggle */}
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-slate-800">
+                    אפקט אכלוס המוני (שנתיים ראשונות במערבא)
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    שכירות מופחתת זמנית ב-24 החודשים הראשונים + חודש ריק נוסף בשנה א׳
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => update('handoverSoftnessEnabled', !inputs.handoverSoftnessEnabled)}
+                  className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 ${
+                    inputs.handoverSoftnessEnabled ? 'bg-amber-500' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                      inputs.handoverSoftnessEnabled ? '-translate-x-4.5' : '-translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {inputs.handoverSoftnessEnabled && (
+                <div className="space-y-2 pt-1">
+                  <SliderInput
+                    label="הנחת שכירות בשנתיים הראשונות"
+                    value={inputs.handoverSoftnessDiscountPercent}
+                    onChange={(v) => update('handoverSoftnessDiscountPercent', v)}
+                    min={0}
+                    max={35}
+                    step={1}
+                    unit="%"
+                    compact
+                  />
+                  <p className="text-[11px] text-amber-800 font-semibold tabular-nums">
+                    השפעה מצטברת על התזרים והרווח הנקי: -{formatILS(summary.handoverSoftnessProfitImpact)}
+                  </p>
+                </div>
+              )}
+            </div>
           </AccordionSection>
 
           {/* Accordion 3 (CLOSED by default): Household Income, Bank DTI & Expenses */}
@@ -1261,6 +1367,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     (isContractMode
                       ? 'לוח תשלומים חוזי מדויק (8 פעימות)'
                       : 'מדרגות משיכה בבנייה (השוואת גרייס)')}
+                  {chartView === 'holdVsSell' && 'מכירה מיד מול המשך החזקה (10–30 שנה)'}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {chartView === 'cashflow' && cashFlowTakeaway}
@@ -1270,22 +1377,25 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     (isContractMode
                       ? 'חלוקה אוטומטית מהון עצמי למשכנתא + מדד תשומות משוער לכל סעיף'
                       : 'החזר חודשי משוער בכל פעימת קבלן (ללא ביטוח)')}
+                  {chartView === 'holdVsSell' &&
+                    'השוואת המשך החזקת הדירה עם עליית שכירות מול מכירה במועד החוקי והשקעת התמורה בשוק ההון'}
                 </p>
               </div>
 
-              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl shrink-0">
+              <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl shrink-0">
                 {(
                   [
                     { id: 'cashflow', label: 'תזרים חודשי' },
                     { id: 'breakdown', label: 'פירוק רווח' },
                     { id: 'tranches', label: 'לוח תשלומים' },
+                    { id: 'holdVsSell', label: 'המשך החזקה' },
                   ] as { id: ReChartView; label: string }[]
                 ).map((v) => (
                   <button
                     key={v.id}
                     type="button"
                     onClick={() => setChartView(v.id)}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
+                    className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-all ${
                       chartView === v.id
                         ? 'bg-white text-indigo-700 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1677,11 +1787,26 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 )}
               </div>
             )}
+            {/* VIEW 4: Hold vs. Sell Simulation */}
+            {chartView === 'holdVsSell' && (
+              <HoldVsSellView
+                holdSummary={holdSummary}
+                rentGrowthRate={inputs.holdRentGrowthRate}
+                selectedHorizon={inputs.holdHorizonYears}
+                onRentGrowthChange={(v) => update('holdRentGrowthRate', v)}
+                onHorizonChange={(h) => update('holdHorizonYears', h)}
+                stockTrackId={invInputs.riskProfile}
+                stockAnnualReturn={invInputs.expectedAnnualReturn}
+              />
+            )}
           </div>
         </div>
       </div>
 
-      <MethodologyDrawer />
+      <div className="space-y-3">
+        <MaaravaProfileDrawer />
+        <MethodologyDrawer />
+      </div>
     </div>
   );
 };

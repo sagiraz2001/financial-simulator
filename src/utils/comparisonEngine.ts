@@ -10,23 +10,33 @@ import {
 } from '../types/simulator';
 import { addMonthsYM, formatHebrewMonthYear } from './formatters';
 import { calculateAnnualizedIRR, simulateRealEstate } from './mortgageEngine';
-import { simulateCashFlowPortfolio } from './investmentEngine';
+import {
+  buildInvestmentDepositsSeries,
+  simulateCashFlowPortfolio,
+} from './investmentEngine';
 
-function extractRealEstateOutOfPocketSeries(
-  _reInputs: RealEstateInputs,
+/**
+ * Extracts exact monthly net out-of-pocket cash flows from Tab 1's Real Estate simulation
+ * so Mirror Mode invests the exact same shekels on the exact same months.
+ */
+export function extractRealEstateOutOfPocketSeries(
   reSummary: RealEstateSummary
 ): number[] {
   const deposits: number[] = new Array(reSummary.totalMonths + 1).fill(0);
   deposits[0] = reSummary.effectiveInitialEquity + reSummary.effectiveAncillaryCosts;
 
   for (const row of reSummary.rows) {
-    // Invest exact net out-of-pocket outflow (or withdraw if rental net cash flow is positive)
+    // Positive when deal requires cash outflow; negative when rental produces net surplus
     deposits[row.month] = -row.netCashFlowToDeal;
   }
   return deposits;
 }
 
-function findBreakEvenStockReturn(
+/**
+ * Solves for the annual gross stock return (%) needed for the capital market portfolio
+ * to match targetNetProfit within ±1 ILS (returns null only if impossible within [-25%, 65%]).
+ */
+export function findBreakEvenStockReturn(
   deposits: number[],
   targetNetProfit: number,
   invInputs: InvestmentInputs
@@ -43,23 +53,25 @@ function findBreakEvenStockReturn(
     return res.netFinalBalanceNominal - res.totalDeposited - targetNetProfit;
   };
 
-  let low = -10;
-  let high = 45;
-  const fLow = evalDiff(low);
-  const fHigh = evalDiff(high);
+  let low = -25;
+  let high = 65;
+  let fLow = evalDiff(low);
+  let fHigh = evalDiff(high);
 
   if (fLow * fHigh > 0) {
     return null;
   }
 
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 65; i++) {
     const mid = (low + high) / 2;
     const fMid = evalDiff(mid);
-    if (Math.abs(fMid) < 50) return mid;
+    if (Math.abs(fMid) < 0.5) return mid;
     if (fLow * fMid <= 0) {
       high = mid;
+      fHigh = fMid;
     } else {
       low = mid;
+      fLow = fMid;
     }
   }
 
@@ -71,8 +83,8 @@ function computeInterimRealEstateProfits(
   reSummary: RealEstateSummary
 ): number[] {
   const effectiveAncillary = reSummary.effectiveAncillaryCosts;
-
   const impliedRate = reSummary.impliedAnnualAppreciation / 100;
+  const waveDiscount = Math.min(50, Math.max(0, reInputs.salePriceWaveDiscountPercent || 0));
   let cumulativeMortgageAndIns = 0;
   let cumulativeNetRent = 0;
   const profits: number[] = [];
@@ -81,7 +93,10 @@ function computeInterimRealEstateProfits(
     cumulativeMortgageAndIns += row.mortgagePayment + row.insurancePaid;
     cumulativeNetRent += row.effectiveRent;
 
-    const currentMarketValue = reInputs.marketValue * Math.pow(1 + impliedRate, row.month / 12);
+    const currentMarketValue =
+      reInputs.marketValue *
+      Math.pow(1 + impliedRate, row.month / 12) *
+      (1 - waveDiscount / 100);
     let tax = 0;
     if (!reInputs.capitalGainsTaxExempt) {
       const taxableGain = Math.max(
@@ -112,7 +127,8 @@ export function simulateComparison(
   invSummary: InvestmentSummary,
   mode: ComparisonMode
 ): ComparisonSummary {
-  const mirrorDeposits = extractRealEstateOutOfPocketSeries(reInputs, reSummary);
+  const mirrorDeposits = extractRealEstateOutOfPocketSeries(reSummary);
+  const { deposits: customDeposits } = buildInvestmentDepositsSeries(invInputs);
 
   let capitalMarketNetProfit: number;
   let capitalMarketOutOfPocket: number;
@@ -155,15 +171,8 @@ export function simulateComparison(
     capitalMarketNetProfit = invSummary.netProfitNominal;
     capitalMarketTax = invSummary.estimatedTaxAtExit;
 
-    const totalInvMonths = invSummary.months.length;
-    const customIrrFlows: number[] = new Array(totalInvMonths + 1).fill(0);
-    customIrrFlows[0] = -invInputs.initialLumpSum;
-    for (let m = 1; m <= totalInvMonths; m++) {
-      customIrrFlows[m] = -(
-        invInputs.monthlyContribution +
-        (m >= invInputs.futureStepUpMonth ? invInputs.futureStepUpAmount : 0)
-      );
-    }
+    // Exact IRR using the shared multi-period deposit series from Tab 2
+    const customIrrFlows = customDeposits.map((d) => -d);
     customIrrFlows[customIrrFlows.length - 1] += invSummary.netFinalBalanceNominal;
     capitalMarketIrr = calculateAnnualizedIRR(customIrrFlows);
 
@@ -195,40 +204,40 @@ export function simulateComparison(
   if (realEstateNetProfit > capitalMarketNetProfit + 100) winner = 'realEstate';
   else if (capitalMarketNetProfit > realEstateNetProfit + 100) winner = 'capitalMarket';
 
-  const breakEvenDeposits =
-    mode === 'mirror'
-      ? mirrorDeposits
-      : (() => {
-          const totalM = Math.max(1, Math.round(invInputs.horizonYears * 12));
-          const arr = new Array(totalM + 1).fill(0);
-          arr[0] = invInputs.initialLumpSum;
-          for (let m = 1; m <= totalM; m++) {
-            arr[m] =
-              invInputs.monthlyContribution +
-              (m >= invInputs.futureStepUpMonth ? invInputs.futureStepUpAmount : 0);
-          }
-          return arr;
-        })();
-
+  const breakEvenDeposits = mode === 'mirror' ? mirrorDeposits : customDeposits;
   const breakEvenStockReturn = findBreakEvenStockReturn(
     breakEvenDeposits,
     realEstateNetProfit,
     invInputs
   );
 
-  const appreciationRates = [0, 2, 4];
-  const stockReturnRates = [6, 8.5, 11];
+  // Dynamic 3x3 Sensitivity Matrix centered on current appreciation & current stock return
+  // so the center cell [1][1] ALWAYS matches the main verdict card within ±1 ILS!
+  const centerApp = Number(reSummary.impliedAnnualAppreciation.toFixed(2));
+  const appreciationRates = [
+    Number((centerApp - 2).toFixed(2)),
+    centerApp,
+    Number((centerApp + 2).toFixed(2)),
+  ];
 
-  const sensitivityMatrix: SensitivityCell[][] = appreciationRates.map((appRate) => {
-    const reSim = simulateRealEstate({
-      ...reInputs,
-      salePriceMode: 'appreciation',
-      annualAppreciation: appRate,
-    });
+  const centerStock = Number(invInputs.expectedAnnualReturn.toFixed(2));
+  const stockReturnRates = [
+    Number(Math.max(0, centerStock - 2.5).toFixed(2)),
+    centerStock,
+    Number((centerStock + 2.5).toFixed(2)),
+  ];
+
+  const sensitivityMatrix: SensitivityCell[][] = appreciationRates.map((appRate, rIdx) => {
+    const reSim =
+      rIdx === 1
+        ? reSummary
+        : simulateRealEstate({
+            ...reInputs,
+            salePriceMode: 'appreciation',
+            annualAppreciation: appRate,
+          });
     const depositsForCell =
-      mode === 'mirror'
-        ? extractRealEstateOutOfPocketSeries(reInputs, reSim)
-        : breakEvenDeposits;
+      mode === 'mirror' ? extractRealEstateOutOfPocketSeries(reSim) : customDeposits;
 
     return stockReturnRates.map((stockRate) => {
       const stockRes = simulateCashFlowPortfolio(

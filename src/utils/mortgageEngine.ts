@@ -2,6 +2,10 @@ import {
   ComputedMilestoneRow,
   DEFAULT_CONTRACT_MILESTONES,
   GraceMode,
+  HoldChartPoint,
+  HoldHorizonRow,
+  HoldVsSellSummary,
+  InvestmentInputs,
   LegalSaleRuleTriggered,
   RealEstateInputs,
   RealEstateMonthRow,
@@ -16,7 +20,9 @@ import {
   formatDateISODotted,
   formatHebrewMonthYear,
   minDateISO,
+  parseYM,
 } from './formatters';
+import { simulateCashFlowPortfolio } from './investmentEngine';
 
 /**
  * Standard Spitzer (annuity) monthly payment formula.
@@ -60,6 +66,7 @@ export function getTrancheSchedule(
 
 /**
  * Computes annualized IRR (%) from a monthly cash flow series (index 0 = month 0).
+ * Guaranteed finite output (never NaN or Infinity).
  */
 export function calculateAnnualizedIRR(monthlyCashFlows: number[]): number {
   if (monthlyCashFlows.length < 2) return 0;
@@ -76,6 +83,7 @@ export function calculateAnnualizedIRR(monthlyCashFlows: number[]): number {
     let sum = 0;
     let denom = 1;
     const base = 1 + r;
+    if (base <= 0.0001) return Number.POSITIVE_INFINITY;
     for (let t = 0; t < monthlyCashFlows.length; t++) {
       if (t > 0) denom *= base;
       sum += monthlyCashFlows[t] / denom;
@@ -89,7 +97,7 @@ export function calculateAnnualizedIRR(monthlyCashFlows: number[]): number {
   let npvHigh = npv(high);
 
   if (npvLow * npvHigh > 0) {
-    low = -0.2;
+    low = -0.25;
     high = 0.5;
     npvLow = npv(low);
     npvHigh = npv(high);
@@ -100,7 +108,8 @@ export function calculateAnnualizedIRR(monthlyCashFlows: number[]): number {
     const mid = (low + high) / 2;
     const npvMid = npv(mid);
     if (Math.abs(npvMid) < 1e-4) {
-      return (Math.pow(1 + mid, 12) - 1) * 100;
+      const ann = (Math.pow(1 + mid, 12) - 1) * 100;
+      return Number.isFinite(ann) ? ann : 0;
     }
     if (npvLow * npvMid <= 0) {
       high = mid;
@@ -112,7 +121,8 @@ export function calculateAnnualizedIRR(monthlyCashFlows: number[]): number {
   }
 
   const finalMonthly = (low + high) / 2;
-  return (Math.pow(1 + finalMonthly, 12) - 1) * 100;
+  const ann = (Math.pow(1 + finalMonthly, 12) - 1) * 100;
+  return Number.isFinite(ann) ? ann : 0;
 }
 
 function simulateConstructionMapForGrace(
@@ -152,6 +162,30 @@ function simulateConstructionMapForGrace(
   return paymentsByMonth;
 }
 
+function computeRentalMonthEffectiveRent(
+  rentalMonthIndex: number, // 1-based month of rental
+  baseEffectiveMonthlyRent: number,
+  inputs: RealEstateInputs,
+  rentGrowthRatePercent = 0
+): number {
+  const yearIndex = Math.floor((rentalMonthIndex - 1) / 12);
+  const grownRent =
+    rentGrowthRatePercent > 0
+      ? baseEffectiveMonthlyRent * Math.pow(1 + rentGrowthRatePercent / 100, yearIndex)
+      : baseEffectiveMonthlyRent;
+
+  if (!inputs.handoverSoftnessEnabled || rentalMonthIndex > 24) {
+    return grownRent;
+  }
+
+  const extraVacant = Math.max(0, Math.round(inputs.handoverSoftnessExtraVacantMonths || 0));
+  if (rentalMonthIndex <= extraVacant) {
+    return 0;
+  }
+  const discount = Math.min(80, Math.max(0, inputs.handoverSoftnessDiscountPercent || 0));
+  return grownRent * (1 - discount / 100);
+}
+
 export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary {
   const isContractMode = inputs.scheduleMode !== 'even';
   const milestonesSource =
@@ -164,7 +198,6 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
   const handoverYMFromContract = dateISOToYM(handoverDateISO, '2029-09');
   const lotteryDateYM = inputs.lotteryDate || '2026-07';
 
-  // Feature 4: Signing-Day Liquid Cash Cushion
   const cashCushion = Math.max(0, inputs.cashCushion || 0);
   const effectiveInitialEquity = Math.max(0, inputs.initialEquity - cashCushion);
   const effectiveMortgageAmount = Math.max(0, inputs.mortgageAmount + cashCushion);
@@ -172,10 +205,8 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
   const monthlyRate = inputs.annualInterestRate / 100 / 12;
   const loanTermMonths = Math.max(12, Math.round(inputs.loanTermYears * 12));
 
-  // =========================================================================
   // 1. Contractual Milestone Waterfall & Exact Madad Calculator
-  // =========================================================================
-  const upfront20PercentRequired = inputs.contractPrice * 0.2;
+  const upfront20PercentRequired = Math.round(inputs.contractPrice * 0.2);
   const upfrontEquityGap = Math.max(0, upfront20PercentRequired - effectiveInitialEquity);
 
   let remainingEquityPool = effectiveInitialEquity;
@@ -189,7 +220,6 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     const mortgageDrawdown = Math.max(0, totalAmount - equityPortion);
     runningMortgage += mortgageDrawdown;
 
-    // Exact contractual Madad: 0% for 2.2.1/2.2.2; 50% indexed capped at handoverDate for 2.2.3-2.2.8
     let madadCost = 0;
     if (ms.indexationRate > 0 && inputs.annualMadadRate > 0) {
       const cappedDate = minDateISO(ms.dateISO, handoverDateISO);
@@ -213,7 +243,6 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     };
   });
 
-  // Determine effective timeline start, construction duration, and tranche map
   let firstDrawdownDateYM: string;
   let keyHandoverDateYM: string;
   let effectiveConstructionMonths: number;
@@ -249,7 +278,6 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     );
   }
 
-  // Feature 2: Automatic 5/7-Year Legal Sale Rule (using exact handover date in contract mode)
   let effectiveRentalMonths = Math.max(0, Math.round(inputs.rentalMonths));
   let legalSaleRuleTriggered: LegalSaleRuleTriggered = 'manual';
 
@@ -274,7 +302,6 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
   const totalMonths = Math.max(1, effectiveConstructionMonths + effectiveRentalMonths);
   const totalYears = totalMonths / 12;
 
-  // Ancillary Costs (with auto contractual Madad when enabled in contract mode)
   let effectiveAncillaryCosts: number;
   if (isContractMode && inputs.autoCalculateMadad) {
     effectiveAncillaryCosts =
@@ -303,9 +330,7 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
 
   const totalMonthlyHouseholdExpenses = declaredExpensesTotal + inputs.expenses.miscExpenses;
 
-  // =========================================================================
   // 2. Month-by-Month Simulation
-  // =========================================================================
   const rows: RealEstateMonthRow[] = [];
   let balance = 0;
   let cumulativeDrawn = 0;
@@ -315,13 +340,14 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
   let totalRentalMortgagePaid = 0;
   let totalRentalInsurance = 0;
   let totalNetRentReceived = 0;
+  let totalRentWithoutSoftness = 0;
   let peakConstructionPayment = 0;
   let fullMonthlyMortgagePayment = 0;
 
   let cumulativeOutOfPocket = effectiveInitialEquity + effectiveAncillaryCosts;
   const irrCashFlows: number[] = [-(effectiveInitialEquity + effectiveAncillaryCosts)];
 
-  const effectiveMonthlyRent = inputs.expectedRent * (1 - inputs.vacancyRate / 100);
+  const baseEffectiveMonthlyRent = inputs.expectedRent * (1 - inputs.vacancyRate / 100);
 
   let minDisposableCashFlow = Number.POSITIVE_INFINITY;
   let minDisposableMonth = 1;
@@ -344,7 +370,6 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     const householdIncome =
       inputs.netIncome + (m >= inputs.futureIncomeRaiseMonth ? inputs.futureIncomeRaise : 0);
 
-    // Daycare overlap tied to real calendar dates (Jul–Aug 2027 in contract mode, dropping Sep 2027)
     const monthsSinceDaycareStart = diffMonthsYM(daycareAnchorYM, dateYM);
     const isDaycareOverlapMonth =
       inputs.tempExpenseEnabled &&
@@ -391,7 +416,8 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
         peakConstructionPayment = mortgagePayment;
       }
     } else {
-      if (m === effectiveConstructionMonths + 1) {
+      const rentalMonthIdx = m - effectiveConstructionMonths;
+      if (rentalMonthIdx === 1) {
         const remainingTerm = Math.max(1, loanTermMonths - effectiveConstructionMonths);
         fixedRentalSpitzer = calcSpitzerPMT(balance, monthlyRate, remainingTerm);
         fullMonthlyMortgagePayment = fixedRentalSpitzer;
@@ -403,16 +429,21 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
       principalPaid = Math.max(0, mortgagePayment - interestPaid);
       balance = Math.max(0, balance - principalPaid);
 
-      rentForMonth = effectiveMonthlyRent;
+      rentForMonth = computeRentalMonthEffectiveRent(
+        rentalMonthIdx,
+        baseEffectiveMonthlyRent,
+        inputs,
+        0
+      );
+      totalRentWithoutSoftness += baseEffectiveMonthlyRent;
       totalRentalMortgagePaid += mortgagePayment;
       totalRentalInsurance += insurancePaid;
       totalNetRentReceived += rentForMonth;
     }
 
     const netCashFlowToDeal = rentForMonth - mortgagePayment - insurancePaid;
-    if (netCashFlowToDeal < 0) {
-      cumulativeOutOfPocket += -netCashFlowToDeal;
-    }
+    // Net out-of-pocket: outflows add, any net positive surplus reduces net cash out-of-pocket
+    cumulativeOutOfPocket = Math.max(0, cumulativeOutOfPocket - netCashFlowToDeal);
 
     const disposableCashFlow =
       householdIncome - householdExpenses - mortgagePayment - insurancePaid + rentForMonth;
@@ -459,14 +490,17 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
       : 0;
 
   const remainingBalanceAtExit = balance;
+  const handoverSoftnessProfitImpact = Math.max(0, totalRentWithoutSoftness - totalNetRentReceived);
 
-  // Expected Sale Price & Implied Appreciation
+  // Expected Sale Price & Implied Appreciation (including optional supply-wave discount)
+  const waveDiscount = Math.min(50, Math.max(0, inputs.salePriceWaveDiscountPercent || 0));
   let expectedSalePrice = inputs.marketValue;
   let impliedAnnualAppreciation = inputs.annualAppreciation;
 
   if (inputs.salePriceMode === 'appreciation') {
-    expectedSalePrice =
+    const baseMarketAppreciated =
       inputs.marketValue * Math.pow(1 + inputs.annualAppreciation / 100, totalYears);
+    expectedSalePrice = baseMarketAppreciated * (1 - waveDiscount / 100);
     impliedAnnualAppreciation = inputs.annualAppreciation;
   } else {
     expectedSalePrice = inputs.manualSalePrice;
@@ -528,7 +562,6 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
   const monthlyRentalNetGap =
     effectiveRentalMonths > 0 ? totalRentalNetGap / effectiveRentalMonths : 0;
 
-  // Bank vs Actual DTI
   const effectiveBankIncome = inputs.separateBankIncome
     ? inputs.bankRecognizedIncome
     : inputs.netIncome;
@@ -548,7 +581,6 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
   else if (dtiPercent > 38) dtiStatus = 'orange';
   else if (dtiPercent > 33) dtiStatus = 'yellow';
 
-  // Grace Mode Comparison Maps
   const noGraceMap = simulateConstructionMapForGrace(
     trancheMap,
     inputs.annualInterestRate,
@@ -571,10 +603,10 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     'full'
   );
 
-  // Enrich Contractual Milestones with exact grace payments
   const computedMilestones: ComputedMilestoneRow[] = rawMilestones.map((ms) => {
     const mIdx = diffMonthsYM(firstDrawdownDateYM, ms.dateYM) + 1;
-    const hasMortgage = ms.cumulativeMortgage > 0.01 && mIdx >= 1 && mIdx <= effectiveConstructionMonths;
+    const hasMortgage =
+      ms.cumulativeMortgage > 0.01 && mIdx >= 1 && mIdx <= effectiveConstructionMonths;
     return {
       id: ms.id,
       clause: ms.clause,
@@ -597,7 +629,6 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     };
   });
 
-  // Generic trancheComparison for 'even' mode
   const trancheComparison: TrancheComparisonRow[] = [];
   const sortedTrancheMonths = Array.from(trancheMap.keys()).sort((a, b) => a - b);
   let runningDrawn = 0;
@@ -646,6 +677,7 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     effectiveAncillaryCosts,
     upfront20PercentRequired,
     upfrontEquityGap,
+    handoverSoftnessProfitImpact,
     firstDrawdownDateYM,
     keyHandoverDateYM,
     keyHandoverDateLabel: formatHebrewMonthYear(keyHandoverDateYM, false),
@@ -701,5 +733,214 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     totalMonthlyHouseholdExpenses,
     rentTaxWarning: inputs.expectedRent > 5_650,
     exemptMonthsWarning: inputs.capitalGainsTaxExempt && effectiveRentalMonths < 18,
+  };
+}
+
+/**
+ * Part 2: "Hold vs. Sell" Engine ("מכירה מיד מול המשך החזקה")
+ * Simulates holding the apartment past legal exit up to 30 years post-handover (360 months),
+ * comparing cumulative Net Profit against selling at legal exit and investing the proceeds
+ * (plus avoided monthly shortfalls) into Tab 2's Capital Market portfolio.
+ */
+export function simulateHoldVsSell(
+  reInputs: RealEstateInputs,
+  reSummary: RealEstateSummary,
+  invInputs: InvestmentInputs
+): HoldVsSellSummary {
+  const maxHoldYears = 30;
+  const maxHoldMonths = maxHoldYears * 12; // 360 months from handover
+  const handoverYear = parseYM(reSummary.keyHandoverDateYM).year;
+  const legalExitMonthsFromHandover = Math.max(1, reSummary.effectiveRentalMonths);
+  const legalExitYear = parseYM(reSummary.exitDateYM).year;
+
+  const monthlyRate = reInputs.annualInterestRate / 100 / 12;
+  const baseEffectiveMonthlyRent = reInputs.expectedRent * (1 - reInputs.vacancyRate / 100);
+  const rentGrowth = Math.max(0, reInputs.holdRentGrowthRate ?? 2.5);
+  const appreciationRate = reSummary.impliedAnnualAppreciation / 100;
+  const fixedSpitzer = reSummary.fullMonthlyMortgagePayment;
+
+  // Start state right at handover (end of construction)
+  const endConstRow = reSummary.rows[reSummary.effectiveConstructionMonths - 1];
+  let balance = endConstRow ? endConstRow.remainingBalance : reSummary.effectiveMortgageAmount;
+  let cumRentalMortgageAndIns = 0;
+  let cumNetRent = 0;
+
+  const constructionSunkCost =
+    reSummary.effectiveInitialEquity +
+    reSummary.effectiveAncillaryCosts +
+    reSummary.totalConstructionMortgagePaid +
+    reSummary.totalConstructionInsurance;
+
+  const taxBasis =
+    reInputs.contractPrice + reSummary.effectiveAncillaryCosts + reInputs.sellingCosts;
+
+  // Track monthly rental net cash flows for every month 1..360 post-handover
+  const monthlyHoldSnapshots: {
+    rentalMonth: number;
+    propertyValue: number;
+    remainingMortgage: number;
+    monthlyRent: number;
+    monthlyMortgageAndIns: number;
+    holdNetProfit: number;
+    netRentalFlow: number;
+  }[] = [];
+
+  let cashFlowCrossoverYear: number | null = null;
+  let cashFlowCrossoverYearsFromHandover: number | null = null;
+
+  for (let rm = 1; rm <= maxHoldMonths; rm++) {
+    const interest = balance > 0.01 ? balance * monthlyRate : 0;
+    const mortgagePayment = balance > 0.01 ? Math.min(balance + interest, fixedSpitzer) : 0;
+    const principalPaid = Math.max(0, mortgagePayment - interest);
+    balance = Math.max(0, balance - principalPaid);
+    const insurance = balance > 0.01 ? reInputs.monthlyInsurance : 0;
+
+    const monthlyRent = computeRentalMonthEffectiveRent(
+      rm,
+      baseEffectiveMonthlyRent,
+      reInputs,
+      rentGrowth
+    );
+    const monthlyMortgageAndIns = mortgagePayment + insurance;
+    const netRentalFlow = monthlyRent - monthlyMortgageAndIns;
+
+    if (cashFlowCrossoverYear === null && rm > 24 && monthlyRent >= monthlyMortgageAndIns) {
+      cashFlowCrossoverYearsFromHandover = Math.ceil(rm / 12);
+      cashFlowCrossoverYear = handoverYear + cashFlowCrossoverYearsFromHandover;
+    }
+
+    cumRentalMortgageAndIns += monthlyMortgageAndIns;
+    cumNetRent += monthlyRent;
+
+    const totalYearsFromStart = (reSummary.effectiveConstructionMonths + rm) / 12;
+    const propertyValue = reInputs.marketValue * Math.pow(1 + appreciationRate, totalYearsFromStart);
+
+    let tax = 0;
+    if (!reInputs.capitalGainsTaxExempt) {
+      tax = Math.max(0, propertyValue - taxBasis) * 0.25;
+    }
+    const cashIfSold = propertyValue - balance - reInputs.sellingCosts - tax;
+    const holdNetProfit = cashIfSold + cumNetRent - (constructionSunkCost + cumRentalMortgageAndIns);
+
+    monthlyHoldSnapshots.push({
+      rentalMonth: rm,
+      propertyValue,
+      remainingMortgage: balance,
+      monthlyRent,
+      monthlyMortgageAndIns,
+      holdNetProfit,
+      netRentalFlow,
+    });
+  }
+
+  // Helper: compute "Sell at Legal Exit & Invest Proceeds in Tab 2 Track" net profit at target rentalMonth
+  const computeSellAndInvestProfitAt = (targetRentalMonth: number): number => {
+    if (targetRentalMonth <= legalExitMonthsFromHandover) {
+      return reSummary.netProfit;
+    }
+    const extraMonths = targetRentalMonth - legalExitMonthsFromHandover;
+    const flows: number[] = new Array(extraMonths + 1).fill(0);
+    flows[0] = Math.max(0, reSummary.cashFromSale);
+
+    // Avoided monthly shortfall is invested; foregone monthly surplus is withdrawn
+    let extraOutOfPocketInvested = 0;
+    for (let k = 1; k <= extraMonths; k++) {
+      const snap = monthlyHoldSnapshots[legalExitMonthsFromHandover + k - 1];
+      const avoidedOutflow = -snap.netRentalFlow; // positive when apartment had shortfall
+      flows[k] = avoidedOutflow;
+      extraOutOfPocketInvested += avoidedOutflow;
+    }
+
+    const invested = simulateCashFlowPortfolio(
+      flows,
+      invInputs.expectedAnnualReturn,
+      invInputs.annualManagementFee,
+      invInputs.depositFee,
+      invInputs.taxTrack,
+      invInputs.annualInflation
+    );
+
+    // Total cumulative net profit = Legal Exit profit + net investment gain from holding cash in market
+    const marketGain = invested.netFinalBalanceNominal - (flows[0] + extraOutOfPocketInvested);
+    return reSummary.netProfit + marketGain;
+  };
+
+  // Build comparison table rows: Legal Exit, 10y, 15y, 20y, 30y
+  const buildRow = (
+    key: HoldHorizonRow['key'],
+    label: string,
+    targetMonths: number
+  ): HoldHorizonRow => {
+    const safeMonth = Math.min(maxHoldMonths, Math.max(1, targetMonths));
+    const snap = monthlyHoldSnapshots[safeMonth - 1];
+    const sellProfit =
+      key === 'exit' ? reSummary.netProfit : computeSellAndInvestProfitAt(safeMonth);
+    const holdProfit = key === 'exit' ? reSummary.netProfit : snap.holdNetProfit;
+
+    return {
+      key,
+      label,
+      yearsFromHandover: Number((safeMonth / 12).toFixed(1)),
+      calendarYear: handoverYear + Math.round(safeMonth / 12),
+      propertyValue: key === 'exit' ? reSummary.expectedSalePrice : snap.propertyValue,
+      remainingMortgage: key === 'exit' ? reSummary.remainingBalanceAtExit : snap.remainingMortgage,
+      monthlyRentAtHorizon: snap.monthlyRent,
+      monthlyNetCashFlowAtHorizon: snap.netRentalFlow,
+      cumulativeHoldNetProfit: holdProfit,
+      sellAndInvestNetProfit: sellProfit,
+      differenceHoldMinusSell: holdProfit - sellProfit,
+    };
+  };
+
+  const rows: HoldHorizonRow[] = [
+    buildRow('exit', `מכירה מיד (${reSummary.exitDateLabel})`, legalExitMonthsFromHandover),
+    buildRow('y10', 'החזקה 10 שנים', 120),
+    buildRow('y15', 'החזקה 15 שנים', 180),
+    buildRow('y20', 'החזקה 20 שנים', 240),
+    buildRow('y30', 'עד סיום משכנתא (30 שנה)', 360),
+  ];
+
+  // Build yearly chart points up to selected holdHorizonYears (10 | 15 | 20 | 30)
+  const selectedHorizon = reInputs.holdHorizonYears || 20;
+  const chartPoints: HoldChartPoint[] = [];
+  const exitYearFromHandover = Math.max(1, Math.round(legalExitMonthsFromHandover / 12));
+
+  for (let y = 1; y <= selectedHorizon; y++) {
+    const mIdx = y * 12;
+    const snap = monthlyHoldSnapshots[mIdx - 1];
+    const sellProfit =
+      mIdx <= legalExitMonthsFromHandover
+        ? snap.holdNetProfit
+        : computeSellAndInvestProfitAt(mIdx);
+
+    chartPoints.push({
+      yearFromHandover: y,
+      calendarYear: handoverYear + y,
+      label: String(handoverYear + y),
+      holdNetWealth: Math.round(snap.holdNetProfit),
+      sellAndInvestNetWealth: Math.round(sellProfit),
+      monthlyRent: Math.round(snap.monthlyRent),
+      monthlyMortgageAndIns: Math.round(snap.monthlyMortgageAndIns),
+      isLegalExit: y === exitYearFromHandover,
+      isCrossover: cashFlowCrossoverYearsFromHandover === y,
+    });
+  }
+
+  const selectedKeyMap: Record<number, HoldHorizonRow['key']> = {
+    10: 'y10',
+    15: 'y15',
+    20: 'y20',
+    30: 'y30',
+  };
+  const selectedHorizonRow =
+    rows.find((r) => r.key === selectedKeyMap[selectedHorizon]) ?? rows[3];
+
+  return {
+    rows,
+    chartPoints,
+    cashFlowCrossoverYear,
+    cashFlowCrossoverYearsFromHandover,
+    legalExitYear,
+    selectedHorizonRow,
   };
 }

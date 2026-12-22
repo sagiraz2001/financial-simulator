@@ -9,7 +9,7 @@ import {
   Tooltip,
   ReferenceLine,
 } from 'recharts';
-import { Trophy, Info, Sparkles } from 'lucide-react';
+import { Trophy, Info, Sparkles, HelpCircle, CalendarSync } from 'lucide-react';
 import { ComparisonMode, ComparisonSummary } from '../types/simulator';
 import { formatCompactILS, formatILS, formatPercent } from '../utils/formatters';
 
@@ -17,6 +17,9 @@ interface ComparisonTabProps {
   mode: ComparisonMode;
   onModeChange: (mode: ComparisonMode) => void;
   comparison: ComparisonSummary;
+  realEstateTotalYears: number;
+  investmentHorizonYears: number;
+  onSyncInvestmentHorizon: (years: number) => void;
 }
 
 type DetailView = 'table' | 'matrix';
@@ -25,8 +28,15 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
   mode,
   onModeChange,
   comparison,
+  realEstateTotalYears,
+  investmentHorizonYears,
+  onSyncInvestmentHorizon,
 }) => {
   const [detailView, setDetailView] = useState<DetailView>('table');
+  const [showModeExplainer, setShowModeExplainer] = useState(false);
+
+  const roundedReYears = Math.max(1, Math.round(realEstateTotalYears));
+  const horizonMismatch = mode === 'custom' && roundedReYears !== investmentHorizonYears;
 
   const winnerLabel =
     comparison.winner === 'realEstate'
@@ -76,37 +86,94 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
 
   return (
     <div className="max-w-5xl mx-auto space-y-5">
-      {/* Compact Mode Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white px-5 py-3.5 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-        <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
+      {/* Mode Bar + Rich In-App Mode Explanation UI */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={() => onModeChange('mirror')}
+              className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all ${
+                mode === 'mirror'
+                  ? 'bg-white text-indigo-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              השוואה הוגנת &quot;שקל מול שקל&quot;
+            </button>
+            <button
+              type="button"
+              onClick={() => onModeChange('custom')}
+              className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all ${
+                mode === 'custom'
+                  ? 'bg-white text-indigo-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              השוואה חופשית
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={() => onModeChange('mirror')}
-            className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all ${
-              mode === 'mirror'
-                ? 'bg-white text-indigo-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            onClick={() => setShowModeExplainer((s) => !s)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition-colors"
           >
-            השוואה הוגנת &quot;שקל מול שקל&quot;
-          </button>
-          <button
-            type="button"
-            onClick={() => onModeChange('custom')}
-            className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all ${
-              mode === 'custom'
-                ? 'bg-white text-indigo-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            השוואה חופשית
+            <HelpCircle className="w-3.5 h-3.5" />
+            <span>{showModeExplainer ? 'הסתר השוואת מצבים' : 'מה ההבדל בין שני המצבים?'}</span>
           </button>
         </div>
 
-        {mode === 'mirror' && (
-          <div className="flex items-center gap-1.5 text-xs text-slate-500">
-            <Info className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-            <span>משקיע בשוק ההון בדיוק את אותם הסכומים ובאותם חודשים של הדירה</span>
+        {/* Active Mode Explanation Banner */}
+        <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200/70 text-xs leading-relaxed">
+          <Info className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <div className="font-bold text-slate-900">
+              {mode === 'mirror'
+                ? 'מה נבדק כאן? עלות אלטרנטיבית זהה (שקל מול שקל)'
+                : 'מה נבדק כאן? השוואה בין שתי תוכניות עצמאיות'}
+            </div>
+            <p className="text-slate-600">
+              {mode === 'mirror'
+                ? 'מתעלם מסכום ההפקדה החודשית שהזנת בטאב שוק ההון, ובמקום זאת משקיע במסלול שבחרת בדיוק את אותם הסכומים ובאותם תאריכים שיוצאים מהכיס לטובת הדירה (הון עצמי, מדד, גרייס והשלמת שכירות) — על אותו פרק זמן בדיוק.'
+                : 'משווה ישירות בין עסקת הדירה (טאב 1) לבין תוכנית החיסכון האישית שבנית (טאב 2, כולל ההפקדה החודשית ומדרגות ההגדלה), גם אם סך ההשקעה או תקופת הזמן שונים.'}
+            </p>
+          </div>
+        </div>
+
+        {/* Optional 1-Click Horizon Sync Pill in Custom Mode */}
+        {horizonMismatch && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+            <span>
+              תקופת עסקת הנדל&quot;ן היא כ-<strong>{roundedReYears} שנים</strong>, בעוד תוכנית שוק
+              ההון מוגדרת ל-<strong>{investmentHorizonYears} שנים</strong>.
+            </span>
+            <button
+              type="button"
+              onClick={() => onSyncInvestmentHorizon(roundedReYears)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold transition-colors shrink-0"
+            >
+              <CalendarSync className="w-3.5 h-3.5" />
+              <span>התאם את תקופת שוק ההון ל-{roundedReYears} שנים להשוואה אחידה</span>
+            </button>
+          </div>
+        )}
+
+        {/* Toggleable Side-by-Side Mode Explainer */}
+        {showModeExplainer && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1 text-xs">
+            <div className="p-3 rounded-xl border border-indigo-200/70 bg-indigo-50/40 space-y-1">
+              <div className="font-bold text-indigo-900">השוואה הוגנת &quot;שקל מול שקל&quot;</div>
+              <p className="text-slate-700 leading-relaxed">
+                עונה על השאלה: <em>&quot;אם במקום לקנות את הדירה הייתי שם את אותו הכסף בדיוק בשוק ההון — איפה הייתי מרוויח יותר?&quot;</em>
+              </p>
+            </div>
+            <div className="p-3 rounded-xl border border-emerald-200/70 bg-emerald-50/40 space-y-1">
+              <div className="font-bold text-emerald-900">השוואה חופשית</div>
+              <p className="text-slate-700 leading-relaxed">
+                עונה על השאלה: <em>&quot;איך תוצאת עסקת הדירה שלי עומדת מול תוכנית החיסכון האישית שבניתי בטאב שוק ההון (כולל מדרגות ההפקדה)?&quot;</em>
+              </p>
+            </div>
           </div>
         )}
       </div>
@@ -153,10 +220,10 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-bold text-slate-900">
-              רווח נקי מצטבר לאורך הזמן
+              רווח נקי מצטבר לאורך הזמן (אחרי מס)
             </h3>
             <p className="text-xs text-slate-500">
-              השוואה חודשית לפי תאריכי העסקה האמיתיים
+              השוואה חודשית של הרווח הנקי המשוער במימוש בכל נקודת זמן
             </p>
           </div>
           <div className="flex items-center gap-4 text-xs font-semibold">
@@ -203,13 +270,13 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                     >
                       <div className="font-bold text-slate-900">{d.yearLabel}</div>
                       <div className="flex justify-between gap-4">
-                        <span className="text-indigo-700">נדל&quot;ן:</span>
+                        <span className="text-indigo-700">נדל&quot;ן (נטו):</span>
                         <span className="font-bold">
                           {formatILS(d.realEstateNetProfit, true)}
                         </span>
                       </div>
                       <div className="flex justify-between gap-4">
-                        <span className="text-emerald-700">שוק ההון:</span>
+                        <span className="text-emerald-700">שוק ההון (נטו):</span>
                         <span className="font-bold">
                           {formatILS(d.capitalMarketNetProfit, true)}
                         </span>
@@ -248,7 +315,7 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
             <p className="text-xs text-slate-500">
               {detailView === 'table'
                 ? 'השוואת עלויות, תשואות, מסים ונזילות'
-                : 'עליית ערך נדל"ן שנתית מול תשואת שוק ההון שנתית'}
+                : 'עליית ערך נדל"ן שנתית מול תשואת שוק ההון שנתית (התא המרכזי = התרחיש הפעיל)'}
             </p>
           </div>
 
@@ -310,10 +377,14 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                   <th className="p-2.5 text-right text-[11px] font-bold text-slate-500 bg-slate-50 rounded-tr-xl">
                     נדל&quot;ן \ שוק ההון
                   </th>
-                  {comparison.stockReturnRates.map((sr) => (
+                  {comparison.stockReturnRates.map((sr, idx) => (
                     <th
-                      key={sr}
-                      className="p-2.5 font-bold text-emerald-800 bg-emerald-50/50 border-b border-slate-200"
+                      key={idx}
+                      className={`p-2.5 font-bold border-b border-slate-200 ${
+                        idx === 1
+                          ? 'text-emerald-900 bg-emerald-100/60'
+                          : 'text-emerald-800 bg-emerald-50/50'
+                      }`}
                     >
                       {sr}% לשנה
                     </th>
@@ -322,17 +393,26 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {comparison.sensitivityMatrix.map((row, rIdx) => (
-                  <tr key={comparison.appreciationRates[rIdx]}>
-                    <td className="p-3 text-right font-bold text-indigo-800 bg-indigo-50/40">
+                  <tr key={rIdx}>
+                    <td
+                      className={`p-3 text-right font-bold ${
+                        rIdx === 1
+                          ? 'text-indigo-900 bg-indigo-100/50'
+                          : 'text-indigo-800 bg-indigo-50/40'
+                      }`}
+                    >
                       {comparison.appreciationRates[rIdx]}% עלייה
                     </td>
-                    {row.map((cell) => {
+                    {row.map((cell, cIdx) => {
                       const isRe = cell.winner === 'realEstate';
                       const isCm = cell.winner === 'capitalMarket';
+                      const isCenter = rIdx === 1 && cIdx === 1;
                       return (
                         <td
-                          key={cell.stockReturnRate}
+                          key={cIdx}
                           className={`p-3 border border-slate-100 ${
+                            isCenter ? 'ring-2 ring-inset ring-indigo-500/60' : ''
+                          } ${
                             isRe
                               ? 'bg-indigo-50/60 text-indigo-900'
                               : isCm

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   ComparisonSummary,
+  HoldVsSellSummary,
   InvestmentSummary,
   RealEstateSummary,
   RISK_PROFILES,
@@ -18,6 +19,7 @@ interface PdfReportTemplateProps {
   state: SimulatorState;
   reSummary: RealEstateSummary;
   invSummary: InvestmentSummary;
+  holdSummary: HoldVsSellSummary;
   comparison: ComparisonSummary;
   scenarioName: string;
   containerRef: React.RefObject<HTMLDivElement | null>;
@@ -129,6 +131,7 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
   state,
   reSummary,
   invSummary,
+  holdSummary,
   comparison,
   scenarioName,
   containerRef,
@@ -425,6 +428,37 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
               </table>
             </div>
           )}
+          {/* Hold vs. Sell Compact Summary Table */}
+          <div>
+            <div className="text-xs font-bold text-slate-800 mb-1">
+              מכירה מיד מול המשך החזקה (עליית שכירות {state.realEstate.holdRentGrowthRate}% לשנה
+              {holdSummary.cashFlowCrossoverYear ? ` • איזון תזרימי ב-${holdSummary.cashFlowCrossoverYear}` : ''})
+            </div>
+            <table className="w-full text-[10px] text-right border-collapse border border-slate-200 tabular-nums">
+              <thead>
+                <tr className="bg-slate-100">
+                  <th className="p-1 border border-slate-200">אופק</th>
+                  <th className="p-1 border border-slate-200">שווי נכס</th>
+                  <th className="p-1 border border-slate-200">יתרת הלוואה</th>
+                  <th className="p-1 border border-slate-200">שכירות</th>
+                  <th className="p-1 border border-slate-200">רווח החזקה</th>
+                  <th className="p-1 border border-slate-200">מכירה + שוק ההון</th>
+                </tr>
+              </thead>
+              <tbody>
+                {holdSummary.rows.slice(0, 4).map((hr) => (
+                  <tr key={hr.key}>
+                    <td className="p-1 border border-slate-200 font-bold">{hr.label}</td>
+                    <td className="p-1 border border-slate-200">{formatCompactILS(hr.propertyValue)}</td>
+                    <td className="p-1 border border-slate-200">{formatCompactILS(hr.remainingMortgage)}</td>
+                    <td className="p-1 border border-slate-200">{formatILS(hr.monthlyRentAtHorizon)}</td>
+                    <td className="p-1 border border-slate-200 font-semibold text-indigo-800">{formatILS(hr.cumulativeHoldNetProfit, true)}</td>
+                    <td className="p-1 border border-slate-200 font-semibold text-emerald-800">{formatILS(hr.sellAndInvestNetProfit, true)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
 
         <footer className="border-t border-slate-200 pt-3 flex justify-between text-[10px] text-slate-400">
@@ -502,6 +536,7 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
               <thead>
                 <tr className="bg-slate-100">
                   <th className="p-1.5 border border-slate-200">שנה</th>
+                  <th className="p-1.5 border border-slate-200">הפקדה שנתית</th>
                   <th className="p-1.5 border border-slate-200">סך הפקדות</th>
                   <th className="p-1.5 border border-slate-200">יתרה ברוטו</th>
                   <th className="p-1.5 border border-slate-200">מס משוער</th>
@@ -521,6 +556,7 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
                   .map((y) => (
                     <tr key={y.year}>
                       <td className="p-1.5 border border-slate-200 font-bold">שנה {y.year}</td>
+                      <td className="p-1.5 border border-slate-200">{formatILS(y.annualDeposits)}</td>
                       <td className="p-1.5 border border-slate-200">{formatILS(y.cumulativeDeposited)}</td>
                       <td className="p-1.5 border border-slate-200">{formatILS(y.grossBalance)}</td>
                       <td className="p-1.5 border border-slate-200 text-rose-700">{formatILS(y.estimatedTaxAtExit)}</td>

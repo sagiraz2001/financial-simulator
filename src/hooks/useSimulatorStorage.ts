@@ -45,6 +45,9 @@ function mergeWithDefaults(parsed: Partial<SimulatorState> | null): SimulatorSta
     investment: {
       ...DEFAULT_SIMULATOR_STATE.investment,
       ...(parsed.investment ?? {}),
+      depositStepUps: Array.isArray(parsed.investment?.depositStepUps)
+        ? parsed.investment.depositStepUps
+        : [],
       riskProfile: migrateRiskProfile(parsed.investment?.riskProfile),
     },
     comparisonMode: parsed.comparisonMode ?? DEFAULT_SIMULATOR_STATE.comparisonMode,

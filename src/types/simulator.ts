@@ -2,6 +2,9 @@ export type GraceMode = 'none' | 'partial' | 'full';
 export type SalePriceMode = 'appreciation' | 'manual';
 export type TaxTrack = 'real25' | 'nominal15' | 'exempt';
 export type ScheduleMode = 'contract' | 'even';
+export type HoldHorizonYears = 10 | 15 | 20 | 30;
+export type DepositStepTimingType = 'year' | 'month';
+export type DepositStepMode = 'add' | 'set';
 export type RiskProfileId =
   | 'moneyMarket'
   | 'bonds25'
@@ -16,13 +19,21 @@ export type ComparisonMode = 'mirror' | 'custom';
 export type ActiveTab = 'realEstate' | 'investment' | 'comparison';
 export type LegalSaleRuleTriggered = 'lottery7' | 'key5' | 'manual';
 
+export interface DepositStepUpRule {
+  id: string;
+  timingType: DepositStepTimingType; // 'year' | 'month'
+  timingValue: number; // e.g., year 2 or month 36
+  mode: DepositStepMode; // 'add' (+₪) | 'set' (=₪)
+  amount: number;
+}
+
 export interface ContractMilestone {
   id: string;
-  clause: string; // e.g., '2.2.1'
+  clause: string;
   label: string;
-  percentage: number; // e.g., 7, 13, 14, 10 (sums to 100)
-  dateISO: string; // YYYY-MM-DD
-  indexationRate: number; // 0 for exempt, 0.5 for 50% indexed
+  percentage: number;
+  dateISO: string;
+  indexationRate: number;
   note?: string;
 }
 
@@ -31,9 +42,9 @@ export interface ComputedMilestoneRow {
   clause: string;
   label: string;
   dateISO: string;
-  dateDisplay: string; // DD.MM.YYYY
-  dateYM: string; // YYYY-MM
-  dateLabel: string; // יול׳ 27
+  dateDisplay: string;
+  dateYM: string;
+  dateLabel: string;
   percentage: number;
   indexationRate: number;
   totalAmount: number;
@@ -68,13 +79,13 @@ export interface AncillaryBreakdown {
 
 export interface RealEstateInputs {
   // Schedule Mode & Exact Contract Dates
-  scheduleMode: ScheduleMode; // 'contract' (default) | 'even'
-  contractSigningDate: string; // YYYY-MM-DD (default '2026-12-22')
-  handoverDate: string; // YYYY-MM-DD (default '2029-09-15')
+  scheduleMode: ScheduleMode;
+  contractSigningDate: string;
+  handoverDate: string;
   contractMilestones: ContractMilestone[];
 
   // Even-tranches fallback fields
-  firstDrawdownDate: string; // YYYY-MM
+  firstDrawdownDate: string;
   constructionMonths: number;
   numTranches: number;
   gradualDrawdown: boolean;
@@ -109,8 +120,16 @@ export interface RealEstateInputs {
   rentalMonths: number;
   expectedRent: number;
   vacancyRate: number;
-  autoCalculateMadad: boolean; // default ON
-  annualMadadRate: number; // default 2.5%
+  // Part 3: Ma'arava Handover Softness & Supply Wave
+  handoverSoftnessEnabled: boolean; // default OFF
+  handoverSoftnessDiscountPercent: number; // default 15% for first 24m
+  handoverSoftnessExtraVacantMonths: number; // default 1 month in Year 1
+  salePriceWaveDiscountPercent: number; // default 0% (8% in supply-wave stress test)
+  // Part 2: Hold vs. Sell settings
+  holdRentGrowthRate: number; // default 2.5% annual
+  holdHorizonYears: HoldHorizonYears; // 10 | 15 | 20 | 30
+  autoCalculateMadad: boolean;
+  annualMadadRate: number;
   ancillaryCosts: number;
   ancillaryBreakdown: AncillaryBreakdown;
   useAncillaryBreakdown: boolean;
@@ -124,6 +143,10 @@ export interface RealEstateInputs {
 export interface InvestmentInputs {
   initialLumpSum: number;
   monthlyContribution: number;
+  // Part 1: Multi-period scheduled increases + annual escalator
+  depositStepUps: DepositStepUpRule[];
+  annualEscalatorPercent: number; // default 0% (0-10%, step 0.5%)
+  // Legacy single step-up kept optional for backwards compatibility in storage
   futureStepUpAmount: number;
   futureStepUpMonth: number;
   horizonYears: number;
@@ -181,23 +204,57 @@ export interface TrancheComparisonRow {
   paymentFullGrace: number;
 }
 
+export interface HoldHorizonRow {
+  key: 'exit' | 'y10' | 'y15' | 'y20' | 'y30';
+  label: string;
+  yearsFromHandover: number;
+  calendarYear: number;
+  propertyValue: number;
+  remainingMortgage: number;
+  monthlyRentAtHorizon: number;
+  monthlyNetCashFlowAtHorizon: number;
+  cumulativeHoldNetProfit: number;
+  sellAndInvestNetProfit: number;
+  differenceHoldMinusSell: number;
+}
+
+export interface HoldChartPoint {
+  yearFromHandover: number;
+  calendarYear: number;
+  label: string;
+  holdNetWealth: number;
+  sellAndInvestNetWealth: number;
+  monthlyRent: number;
+  monthlyMortgageAndIns: number;
+  isLegalExit: boolean;
+  isCrossover: boolean;
+}
+
+export interface HoldVsSellSummary {
+  rows: HoldHorizonRow[];
+  chartPoints: HoldChartPoint[];
+  cashFlowCrossoverYear: number | null;
+  cashFlowCrossoverYearsFromHandover: number | null;
+  legalExitYear: number;
+  selectedHorizonRow: HoldHorizonRow;
+}
+
 export interface RealEstateSummary {
   rows: RealEstateMonthRow[];
   effectiveConstructionMonths: number;
   effectiveRentalMonths: number;
   totalMonths: number;
   totalYears: number;
-  // Contractual Schedule & Madad
   computedMilestones: ComputedMilestoneRow[];
   totalAutoMadad: number;
   effectiveAncillaryCosts: number;
   upfront20PercentRequired: number;
-  upfrontEquityGap: number; // > 0 if effectiveInitialEquity < 20% of contractPrice
-  // Calendar Milestones
+  upfrontEquityGap: number;
+  handoverSoftnessProfitImpact: number; // exact ILS impact when softness ON
   firstDrawdownDateYM: string;
   keyHandoverDateYM: string;
   keyHandoverDateLabel: string;
-  handoverDateDisplay: string; // e.g., '15.09.2029'
+  handoverDateDisplay: string;
   exitDateYM: string;
   exitDateLabel: string;
   earliestExemptDateYM: string;
@@ -206,7 +263,6 @@ export interface RealEstateSummary {
   daycareEndMonth: number | null;
   daycareEndDateLabel: string | null;
   firstMajorTrancheDateLabel: string | null;
-  // Deal & Cushion Metrics
   effectiveMortgageAmount: number;
   effectiveInitialEquity: number;
   cushionMonthlyPaymentDelta: number;
@@ -252,6 +308,8 @@ export interface RealEstateSummary {
 
 export interface InvestmentYearRow {
   year: number;
+  annualDeposits: number;
+  monthlyContributionAtYearEnd: number;
   cumulativeDeposited: number;
   indexedCostBasis: number;
   grossBalance: number;
@@ -269,6 +327,7 @@ export interface InvestmentYearRow {
 
 export interface InvestmentMonthPoint {
   month: number;
+  monthlyDeposit: number;
   cumulativeDeposited: number;
   indexedCostBasis: number;
   grossBalance: number;
@@ -277,6 +336,14 @@ export interface InvestmentMonthPoint {
   netProfitNominal: number;
   netProfitReal: number;
   estimatedTaxAtExit: number;
+}
+
+export interface DepositIncreaseImpact {
+  hasIncreases: boolean;
+  extraDeposited: number;
+  extraNetProfit: number;
+  totalExtraWealth: number;
+  stepUpYears: number[]; // years where a scheduled step-up occurs
 }
 
 export interface InvestmentSummary {
@@ -295,6 +362,7 @@ export interface InvestmentSummary {
   pessimisticFinalNet: number;
   optimisticFinalNet: number;
   annualizedNetCagr: number;
+  increaseImpact: DepositIncreaseImpact;
 }
 
 export interface ComparisonPoint {
@@ -459,6 +527,12 @@ export const DEFAULT_REAL_ESTATE_INPUTS: RealEstateInputs = {
   rentalMonths: 36,
   expectedRent: 5_500,
   vacancyRate: 5,
+  handoverSoftnessEnabled: false,
+  handoverSoftnessDiscountPercent: 15,
+  handoverSoftnessExtraVacantMonths: 1,
+  salePriceWaveDiscountPercent: 0,
+  holdRentGrowthRate: 2.5,
+  holdHorizonYears: 20,
   autoCalculateMadad: true,
   annualMadadRate: 2.5,
   ancillaryCosts: 130_000,
@@ -478,6 +552,8 @@ export const DEFAULT_REAL_ESTATE_INPUTS: RealEstateInputs = {
 export const DEFAULT_INVESTMENT_INPUTS: InvestmentInputs = {
   initialLumpSum: 300_000,
   monthlyContribution: 2_500,
+  depositStepUps: [],
+  annualEscalatorPercent: 0,
   futureStepUpAmount: 0,
   futureStepUpMonth: 24,
   horizonYears: 6,
