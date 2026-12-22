@@ -27,6 +27,7 @@ import { formatCompactILS, formatILS, formatPercent } from '../utils/formatters'
 import { SliderInput } from './SliderInput';
 import { MonthYearInput } from './MonthYearInput';
 import { AccordionSection } from './AccordionSection';
+import { MethodologyDrawer } from './MethodologyDrawer';
 
 interface RealEstateTabProps {
   inputs: RealEstateInputs;
@@ -218,6 +219,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
   const belowBreakEven = summary.expectedSalePrice < summary.breakEvenSalePrice;
 
   return (
+    <div className="space-y-6">
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* RIGHT COLUMN: Progressive Disclosure Controls (40%) */}
       <div className="lg:col-span-5 space-y-4">
@@ -1447,6 +1449,8 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
           )}
         </div>
       </div>
+    </div>
+    <MethodologyDrawer />
     </div>
   );
 };

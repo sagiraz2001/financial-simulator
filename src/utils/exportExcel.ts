@@ -360,7 +360,7 @@ export async function exportSimulationToExcel(
   styleBanner(
     ws3,
     'תחזית חיסכון והשקעה בשוק ההון — פירוט שנתי',
-    `פרופיל: ${riskLabel} | תשואה צפויה: ${state.investment.expectedAnnualReturn}% | מיסוי: ${taxLabel}`,
+    `מסלול: ${riskLabel} | תשואה: ${state.investment.expectedAnnualReturn}% | ד"נ: ${state.investment.annualManagementFee}% | מיסוי: ${taxLabel} | בנצ׳מרק: גמל-נט נוב׳ 2026 ובנק ישראל (3.25%, דצמ׳ 2026)`,
     9
   );
 

@@ -441,7 +441,7 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
               תחזית חיסכון והשקעה בשוק ההון
             </h1>
             <span className="text-xs text-slate-500">
-              {riskLabel} | תשואה צפויה: {state.investment.expectedAnnualReturn}% | {state.investment.horizonYears} שנים
+              {riskLabel} | {state.investment.expectedAnnualReturn}% לשנה | ד&quot;נ {state.investment.annualManagementFee}% | גמל-נט נוב׳ 2026
             </span>
           </div>
 

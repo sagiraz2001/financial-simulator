@@ -1,7 +1,16 @@
 export type GraceMode = 'none' | 'partial' | 'full';
 export type SalePriceMode = 'appreciation' | 'manual';
 export type TaxTrack = 'real25' | 'nominal15' | 'exempt';
-export type RiskProfileId = 'solid' | 'balanced' | 'sp500' | 'aggressive' | 'custom';
+export type RiskProfileId =
+  | 'moneyMarket'
+  | 'bonds25'
+  | 'general'
+  | 'halacha'
+  | 'msciWorld'
+  | 'generalEquity'
+  | 'sp500'
+  | 'nasdaq100'
+  | 'custom';
 export type ComparisonMode = 'mirror' | 'custom';
 export type ActiveTab = 'realEstate' | 'investment' | 'comparison';
 export type LegalSaleRuleTriggered = 'lottery7' | 'key5' | 'manual';
@@ -26,15 +35,14 @@ export interface AncillaryBreakdown {
 }
 
 export interface RealEstateInputs {
-  // Section A: Deal & Mortgage
-  firstDrawdownDate: string; // YYYY-MM (default 2027-07)
+  firstDrawdownDate: string;
   contractPrice: number;
   marketValue: number;
   initialEquity: number;
   mortgageAmount: number;
   syncEquityMortgage: boolean;
-  cashCushion: number; // Feature 4: signing-day liquid cash cushion (0, 30K, 40K, custom)
-  annualInterestRate: number; // %
+  cashCushion: number;
+  annualInterestRate: number;
   loanTermYears: number;
   monthlyInsurance: number;
   graceMode: GraceMode;
@@ -42,10 +50,9 @@ export interface RealEstateInputs {
   constructionMonths: number;
   numTranches: number;
 
-  // Section B: Household Cash Flow
-  netIncome: number; // Actual cash-flow net income (default 27,000)
-  separateBankIncome: boolean; // Feature 5 (default ON)
-  bankRecognizedIncome: number; // Bank DTI income (default 22,000)
+  netIncome: number;
+  separateBankIncome: boolean;
+  bankRecognizedIncome: number;
   futureIncomeRaise: number;
   futureIncomeRaiseMonth: number;
   expenses: HouseholdExpenses;
@@ -54,17 +61,16 @@ export interface RealEstateInputs {
   tempExpenseMonths: number;
   otherLoans: number;
 
-  // Section C: Rental, Ancillary & Exit
-  lotteryDate: string; // YYYY-MM (default 2026-07)
-  autoLegalSaleRule: boolean; // Feature 2: 5/7-year rule auto calculator (default ON)
+  lotteryDate: string;
+  autoLegalSaleRule: boolean;
   rentalMonths: number;
   expectedRent: number;
-  vacancyRate: number; // %
+  vacancyRate: number;
   ancillaryCosts: number;
   ancillaryBreakdown: AncillaryBreakdown;
   useAncillaryBreakdown: boolean;
   salePriceMode: SalePriceMode;
-  annualAppreciation: number; // %
+  annualAppreciation: number;
   manualSalePrice: number;
   sellingCosts: number;
   capitalGainsTaxExempt: boolean;
@@ -77,12 +83,12 @@ export interface InvestmentInputs {
   futureStepUpMonth: number;
   horizonYears: number;
   riskProfile: RiskProfileId;
-  expectedAnnualReturn: number; // %
-  volatilityRange: number; // +/- %
-  annualManagementFee: number; // %
-  depositFee: number; // %
+  expectedAnnualReturn: number;
+  volatilityRange: number;
+  annualManagementFee: number;
+  depositFee: number;
   taxTrack: TaxTrack;
-  annualInflation: number; // %
+  annualInflation: number;
   showRealValues: boolean;
 }
 
@@ -101,9 +107,9 @@ export interface SavedScenario {
 
 export interface RealEstateMonthRow {
   month: number;
-  dateYM: string; // e.g., '2027-07'
-  dateLabel: string; // e.g., 'יול׳ 27'
-  dateFullLabel: string; // e.g., 'יול׳ 2027'
+  dateYM: string;
+  dateLabel: string;
+  dateFullLabel: string;
   phase: 'construction' | 'rental';
   trancheDrawn: number;
   cumulativeDrawn: number;
@@ -135,7 +141,6 @@ export interface RealEstateSummary {
   effectiveRentalMonths: number;
   totalMonths: number;
   totalYears: number;
-  // Calendar Milestones
   firstDrawdownDateYM: string;
   keyHandoverDateYM: string;
   keyHandoverDateLabel: string;
@@ -146,20 +151,17 @@ export interface RealEstateSummary {
   legalSaleRuleTriggered: LegalSaleRuleTriggered;
   daycareEndMonth: number | null;
   daycareEndDateLabel: string | null;
-  // Deal & Cushion Metrics
   effectiveMortgageAmount: number;
   effectiveInitialEquity: number;
   cushionMonthlyPaymentDelta: number;
   builtInDiscount: number;
-  ltvContract: number; // %
-  ltvMarket: number; // %
-  ltvMarketWarning: boolean; // > 75% BOI limit
+  ltvContract: number;
+  ltvMarket: number;
+  ltvMarketWarning: boolean;
   expectedSalePrice: number;
-  impliedAnnualAppreciation: number; // %
-  // Break-Even & Safety Margin (Feature 3)
+  impliedAnnualAppreciation: number;
   breakEvenSalePrice: number;
   safetyMarginPercent: number;
-  // Exit & Cash Flow
   remainingBalanceAtExit: number;
   capitalGainsTax: number;
   cashFromSale: number;
@@ -178,10 +180,9 @@ export interface RealEstateSummary {
   netProfit: number;
   totalRoiPercent: number;
   annualizedIrrPercent: number;
-  // Bank vs Actual DTI (Feature 5)
   effectiveBankIncome: number;
-  dtiPercent: number; // Bank DTI (primary)
-  actualDtiPercent: number; // Actual income DTI
+  dtiPercent: number;
+  actualDtiPercent: number;
   dtiStatus: 'green' | 'yellow' | 'orange' | 'red';
   minDisposableCashFlow: number;
   minDisposableMonth: number;
@@ -196,6 +197,7 @@ export interface RealEstateSummary {
 export interface InvestmentYearRow {
   year: number;
   cumulativeDeposited: number;
+  indexedCostBasis: number;
   grossBalance: number;
   annualGain: number;
   estimatedTaxAtExit: number;
@@ -212,6 +214,7 @@ export interface InvestmentYearRow {
 export interface InvestmentMonthPoint {
   month: number;
   cumulativeDeposited: number;
+  indexedCostBasis: number;
   grossBalance: number;
   netBalanceNominal: number;
   netBalanceReal: number;
@@ -224,6 +227,7 @@ export interface InvestmentSummary {
   years: InvestmentYearRow[];
   months: InvestmentMonthPoint[];
   totalDeposited: number;
+  indexedCostBasis: number;
   grossFinalBalance: number;
   totalFeesPaid: number;
   estimatedTaxAtExit: number;
@@ -339,9 +343,9 @@ export const DEFAULT_INVESTMENT_INPUTS: InvestmentInputs = {
   futureStepUpMonth: 24,
   horizonYears: 6,
   riskProfile: 'sp500',
-  expectedAnnualReturn: 8.5,
-  volatilityRange: 3.5,
-  annualManagementFee: 0.2,
+  expectedAnnualReturn: 9.0,
+  volatilityRange: 4.0,
+  annualManagementFee: 0.25,
   depositFee: 0,
   taxTrack: 'real25',
   annualInflation: 2.5,
@@ -357,45 +361,121 @@ export const DEFAULT_SIMULATOR_STATE: SimulatorState = {
 export interface RiskProfilePreset {
   id: RiskProfileId;
   label: string;
-  subtitle: string;
+  shortLabel: string;
   returnRate: number;
   volatility: number;
+  managementFee: number;
+  defaultTaxTrack: TaxTrack;
+  taxNote?: string;
+  basisTooltip: string;
 }
 
 export const RISK_PROFILES: RiskProfilePreset[] = [
   {
-    id: 'solid',
-    label: 'סולידי / פיקדון / קרן כספית',
-    subtitle: 'סיכון נמוך, תנודתיות מינימלית',
-    returnRate: 4.2,
+    id: 'moneyMarket',
+    label: 'קרן כספית / פיקדון שקלי (סולידי מאוד)',
+    shortLabel: 'קרן כספית / פיקדון',
+    returnRate: 3.3,
     volatility: 0.5,
+    managementFee: 0.15,
+    defaultTaxTrack: 'real25',
+    taxNote: 'בקרן כספית המס הוא 25% ריאלי מעל האינפלציה; בפיקדון בנקאי לא צמוד 15% נומינלי.',
+    basisTooltip:
+      'נגזר מריבית בנק ישראל (3.25%, דצמבר 2026) בניכוי דמי ניהול אופייניים.',
   },
   {
-    id: 'balanced',
-    label: 'מאוזן (60/40)',
-    subtitle: 'שילוב מניות ואג"ח',
-    returnRate: 6.5,
+    id: 'bonds25',
+    label: 'סולידי — אג"ח / אשראי ואג"ח (עד 25% מניות)',
+    shortLabel: 'סולידי (עד 25% מניות)',
+    returnRate: 4.5,
+    volatility: 1.5,
+    managementFee: 0.55,
+    defaultTaxTrack: 'real25',
+    basisTooltip:
+      'מבוסס נתוני גמל-נט (נובמבר 2026): מסלולי אשראי ואג"ח הניבו כ-3.3% שנתי ב-5 שנים, ומסלולי אג"ח עם עד 25% מניות סביב 4.5%–5% לטווח ארוך.',
+  },
+  {
+    id: 'general',
+    label: 'מסלול כללי (גמל להשקעה / השתלמות / פוליסת חיסכון)',
+    shortLabel: 'מסלול כללי',
+    returnRate: 6.8,
     volatility: 2.0,
+    managementFee: 0.6,
+    defaultTaxTrack: 'real25',
+    basisTooltip:
+      'המסלול הנפוץ בישראל (~35%–45% מניות + אג"ח). ממוצע 5 שנים בגמל-נט (נוב׳ 2026): כ-7.0%–7.4% שנתי (40% מצטבר); הנחת תכנון שמרנית: 6.8%.',
+  },
+  {
+    id: 'halacha',
+    label: 'מסלול הלכה (כשר)',
+    shortLabel: 'מסלול הלכה (כשר)',
+    returnRate: 6.3,
+    volatility: 2.2,
+    managementFee: 0.6,
+    defaultTaxTrack: 'real25',
+    basisTooltip:
+      'מבוסס נתוני גמל-נט (נוב׳ 2026): ממוצע 5 שנים בקופות גמל להשקעה מסלול הלכה ~6.3% שנתי (35.7% מצטבר).',
+  },
+  {
+    id: 'msciWorld',
+    label: 'עוקב מדד עולמי (MSCI World / ACWI)',
+    shortLabel: 'מדד עולמי (MSCI)',
+    returnRate: 8.0,
+    volatility: 3.5,
+    managementFee: 0.2,
+    defaultTaxTrack: 'real25',
+    basisTooltip:
+      'מדד מניות גלובלי מפוזר (ארה"ב, אירופה ושווקים מפותחים); ממוצע היסטורי ארוך טווח ~8%–8.5% נומינלי.',
+  },
+  {
+    id: 'generalEquity',
+    label: 'מסלול מניות כללי',
+    shortLabel: 'מסלול מניות כללי',
+    returnRate: 8.8,
+    volatility: 3.5,
+    managementFee: 0.6,
+    defaultTaxTrack: 'real25',
+    basisTooltip:
+      'הנחת תכנון ארוכת טווח שמרנית למניות מנוהל (ממוצע 5 השנים האחרונות החזקות בגמל-נט נוב׳ 2026 היה 10.6%–10.8% שנתי, ~66% מצטבר).',
   },
   {
     id: 'sp500',
-    label: 'מניות גלובלי / S&P 500',
-    subtitle: 'מדדי מניות רחבים לטווח בינוני-ארוך',
-    returnRate: 8.5,
-    volatility: 3.5,
+    label: 'עוקב מדד S&P 500',
+    shortLabel: 'עוקב S&P 500',
+    returnRate: 9.0,
+    volatility: 4.0,
+    managementFee: 0.25,
+    defaultTaxTrack: 'real25',
+    basisTooltip:
+      '500 החברות הגדולות בארה"ב (חשוף לשער דולר/שקל). ממוצע היסטורי רב-שנתי ~9%–10% נומינלי (ב-5 שנים בגמל-נט נוב׳ 2026: ~12% שנתי).',
   },
   {
-    id: 'aggressive',
-    label: 'מנייתי אגרסיבי / טכנולוגיה',
-    subtitle: 'פוטנציאל תשואה גבוה ותנודתיות גבוהה',
+    id: 'nasdaq100',
+    label: 'נאסד"ק 100 / טכנולוגיה (אגרסיבי)',
+    shortLabel: 'נאסד"ק 100 / טכנולוגיה',
     returnRate: 10.5,
-    volatility: 5.0,
+    volatility: 5.5,
+    managementFee: 0.3,
+    defaultTaxTrack: 'real25',
+    basisTooltip:
+      'חשיפה מרוכזת לחברות צמיחה וטכנולוגיה. פוטנציאל תשואה גבוה לצד תנודתיות וירידות חדות במיוחד.',
   },
   {
     id: 'custom',
     label: 'מותאם אישית',
-    subtitle: 'שליטה ידנית מלאה בתשואה ובסיכון',
-    returnRate: 8.5,
-    volatility: 3.5,
+    shortLabel: 'מותאם אישית',
+    returnRate: 9.0,
+    volatility: 4.0,
+    managementFee: 0.25,
+    defaultTaxTrack: 'real25',
+    basisTooltip: 'שליטה ידנית מלאה בתשואה, בתנודתיות, בדמי הניהול ובמסלול המס.',
   },
 ];
+
+export const MACRO_BENCHMARK_SNAPSHOT = {
+  updatedLabel: 'דצמבר 2026',
+  boiRate: '3.25%',
+  primeRate: '4.75%',
+  inflationTarget: '1%–3% (ברירת מחדל: 2.5%)',
+  gemelNetDate: 'גמל-נט נובמבר 2026',
+};

@@ -1,12 +1,26 @@
 import { useEffect, useState } from 'react';
 import {
   DEFAULT_SIMULATOR_STATE,
+  RISK_PROFILES,
+  RiskProfileId,
   SavedScenario,
   SimulatorState,
 } from '../types/simulator';
 
 const STATE_STORAGE_KEY = 'dira_simulator_state_v1';
 const SCENARIOS_STORAGE_KEY = 'dira_simulator_scenarios_v1';
+
+const VALID_RISK_IDS = new Set<string>(RISK_PROFILES.map((p) => p.id));
+
+function migrateRiskProfile(id: unknown): RiskProfileId {
+  if (typeof id === 'string' && VALID_RISK_IDS.has(id)) {
+    return id as RiskProfileId;
+  }
+  if (id === 'solid') return 'moneyMarket';
+  if (id === 'balanced') return 'general';
+  if (id === 'aggressive') return 'nasdaq100';
+  return DEFAULT_SIMULATOR_STATE.investment.riskProfile;
+}
 
 function mergeWithDefaults(parsed: Partial<SimulatorState> | null): SimulatorState {
   if (!parsed || typeof parsed !== 'object') return DEFAULT_SIMULATOR_STATE;
@@ -26,6 +40,7 @@ function mergeWithDefaults(parsed: Partial<SimulatorState> | null): SimulatorSta
     investment: {
       ...DEFAULT_SIMULATOR_STATE.investment,
       ...(parsed.investment ?? {}),
+      riskProfile: migrateRiskProfile(parsed.investment?.riskProfile),
     },
     comparisonMode: parsed.comparisonMode ?? DEFAULT_SIMULATOR_STATE.comparisonMode,
   };

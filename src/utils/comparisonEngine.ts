@@ -26,7 +26,8 @@ function extractRealEstateOutOfPocketSeries(
   deposits[0] = reSummary.effectiveInitialEquity + effectiveAncillary;
 
   for (const row of reSummary.rows) {
-    deposits[row.month] = row.netCashFlowToDeal < 0 ? -row.netCashFlowToDeal : 0;
+    // Invest exact net out-of-pocket outflow (or withdraw if rental net cash flow is positive)
+    deposits[row.month] = -row.netCashFlowToDeal;
   }
   return deposits;
 }
