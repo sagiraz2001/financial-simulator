@@ -151,14 +151,10 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
   const riskLabel =
     RISK_PROFILES.find((p) => p.id === state.investment.riskProfile)?.label ?? 'מותאם אישית';
 
-  const effectiveAncillary = state.realEstate.useAncillaryBreakdown
-    ? state.realEstate.ancillaryBreakdown.indexCost +
-      state.realEstate.ancillaryBreakdown.legalAdvisorCost +
-      state.realEstate.ancillaryBreakdown.acEquipmentCost
-    : state.realEstate.ancillaryCosts;
+  const effectiveAncillary = reSummary.effectiveAncillaryCosts;
 
   const lotteryLabel = formatHebrewMonthYear(state.realEstate.lotteryDate, false);
-  const drawdownLabel = formatHebrewMonthYear(state.realEstate.firstDrawdownDate, false);
+  const drawdownLabel = formatHebrewMonthYear(reSummary.firstDrawdownDateYM, false);
 
   const pageClass =
     'pdf-page-break bg-white text-slate-900 p-8 flex flex-col justify-between box-border';
@@ -219,8 +215,8 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
               <div className="font-bold text-slate-900 mt-0.5">{lotteryLabel}</div>
             </div>
             <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-              <div className="text-[10px] text-slate-500">משיכה ראשונה / מפתח</div>
-              <div className="font-bold text-slate-900 mt-0.5">{drawdownLabel} / {reSummary.keyHandoverDateLabel}</div>
+              <div className="text-[10px] text-slate-500">מסירת חזקה חוזית</div>
+              <div className="font-bold text-slate-900 mt-0.5">{reSummary.handoverDateDisplay}</div>
             </div>
             <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
               <div className="text-[10px] text-slate-500">מועד מכירה</div>
@@ -367,7 +363,7 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
                 <div className="flex justify-between text-indigo-800"><span className="font-semibold">כרית מזומן נזילה:</span><span className="font-semibold">+{formatILS(state.realEstate.cashCushion)}</span></div>
               )}
               <div className="flex justify-between"><span className="text-slate-600">ריבית / תקופה:</span><span>{state.realEstate.annualInterestRate}% ל-{state.realEstate.loanTermYears} שנים</span></div>
-              <div className="flex justify-between"><span className="text-slate-600">בנייה / השכרה:</span><span>{state.realEstate.constructionMonths} / {reSummary.effectiveRentalMonths} חודשים</span></div>
+              <div className="flex justify-between"><span className="text-slate-600">מסירה / השכרה:</span><span>{reSummary.handoverDateDisplay} ({reSummary.effectiveRentalMonths} ח׳)</span></div>
               <div className="flex justify-between"><span className="text-slate-600">הכנסה בפועל / מוכרת לבנק:</span><span>{formatILS(state.realEstate.netIncome)} / {formatILS(reSummary.effectiveBankIncome)}</span></div>
             </div>
 
@@ -394,31 +390,35 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
             />
           </div>
 
-          {reSummary.trancheComparison.length > 0 && (
+          {state.realEstate.scheduleMode !== 'even' && reSummary.computedMilestones.length > 0 && (
             <div>
               <div className="text-xs font-bold text-slate-800 mb-1.5">
-                מדרגות תשלום בבנייה — השוואת מסלולי גרייס
+                לוח תשלומים חוזי (8 פעימות • מסירה {reSummary.handoverDateDisplay} • מדד משוער {formatILS(reSummary.totalAutoMadad)})
               </div>
-              <table className="w-full text-[11px] text-right border-collapse border border-slate-200 tabular-nums">
+              <table className="w-full text-[10px] text-right border-collapse border border-slate-200 tabular-nums">
                 <thead>
                   <tr className="bg-slate-100">
-                    <th className="p-1.5 border border-slate-200">פעימה</th>
+                    <th className="p-1.5 border border-slate-200">סעיף</th>
                     <th className="p-1.5 border border-slate-200">תאריך</th>
-                    <th className="p-1.5 border border-slate-200">משכנתא מצטברת</th>
-                    <th className="p-1.5 border border-slate-200">ללא גרייס</th>
+                    <th className="p-1.5 border border-slate-200">%</th>
+                    <th className="p-1.5 border border-slate-200">סכום</th>
+                    <th className="p-1.5 border border-slate-200">הון עצמי</th>
+                    <th className="p-1.5 border border-slate-200">משכנתא</th>
                     <th className="p-1.5 border border-slate-200">גרייס חלקי</th>
-                    <th className="p-1.5 border border-slate-200">גרייס מלא</th>
+                    <th className="p-1.5 border border-slate-200">מדד משוער</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {reSummary.trancheComparison.slice(0, 8).map((t) => (
-                    <tr key={t.trancheIndex}>
-                      <td className="p-1.5 border border-slate-200 font-semibold">פעימה {t.trancheIndex}</td>
-                      <td className="p-1.5 border border-slate-200">{t.dateLabel}</td>
-                      <td className="p-1.5 border border-slate-200">{formatILS(t.cumulativeDrawn)}</td>
-                      <td className="p-1.5 border border-slate-200">{formatILS(t.paymentNoGrace)}</td>
-                      <td className="p-1.5 border border-slate-200 font-semibold text-indigo-800">{formatILS(t.paymentPartialGrace)}</td>
-                      <td className="p-1.5 border border-slate-200">{formatILS(t.paymentFullGrace)}</td>
+                  {reSummary.computedMilestones.map((ms) => (
+                    <tr key={ms.id}>
+                      <td className="p-1 border border-slate-200 font-bold">{ms.clause}</td>
+                      <td className="p-1 border border-slate-200">{ms.dateDisplay}</td>
+                      <td className="p-1 border border-slate-200">{ms.percentage}%</td>
+                      <td className="p-1 border border-slate-200">{formatILS(ms.totalAmount)}</td>
+                      <td className="p-1 border border-slate-200">{ms.equityPortion > 0 ? formatILS(ms.equityPortion) : '—'}</td>
+                      <td className="p-1 border border-slate-200">{ms.mortgageDrawdown > 0 ? formatILS(ms.mortgageDrawdown) : '—'}</td>
+                      <td className="p-1 border border-slate-200 font-semibold text-indigo-800">{ms.cumulativeMortgage > 0 ? formatILS(ms.paymentPartialGrace) : '—'}</td>
+                      <td className="p-1 border border-slate-200">{ms.madadCost > 0 ? formatILS(ms.madadCost) : 'פטור'}</td>
                     </tr>
                   ))}
                 </tbody>

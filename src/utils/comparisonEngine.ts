@@ -13,17 +13,11 @@ import { calculateAnnualizedIRR, simulateRealEstate } from './mortgageEngine';
 import { simulateCashFlowPortfolio } from './investmentEngine';
 
 function extractRealEstateOutOfPocketSeries(
-  reInputs: RealEstateInputs,
+  _reInputs: RealEstateInputs,
   reSummary: RealEstateSummary
 ): number[] {
-  const effectiveAncillary = reInputs.useAncillaryBreakdown
-    ? reInputs.ancillaryBreakdown.indexCost +
-      reInputs.ancillaryBreakdown.legalAdvisorCost +
-      reInputs.ancillaryBreakdown.acEquipmentCost
-    : reInputs.ancillaryCosts;
-
   const deposits: number[] = new Array(reSummary.totalMonths + 1).fill(0);
-  deposits[0] = reSummary.effectiveInitialEquity + effectiveAncillary;
+  deposits[0] = reSummary.effectiveInitialEquity + reSummary.effectiveAncillaryCosts;
 
   for (const row of reSummary.rows) {
     // Invest exact net out-of-pocket outflow (or withdraw if rental net cash flow is positive)
@@ -76,11 +70,7 @@ function computeInterimRealEstateProfits(
   reInputs: RealEstateInputs,
   reSummary: RealEstateSummary
 ): number[] {
-  const effectiveAncillary = reInputs.useAncillaryBreakdown
-    ? reInputs.ancillaryBreakdown.indexCost +
-      reInputs.ancillaryBreakdown.legalAdvisorCost +
-      reInputs.ancillaryBreakdown.acEquipmentCost
-    : reInputs.ancillaryCosts;
+  const effectiveAncillary = reSummary.effectiveAncillaryCosts;
 
   const impliedRate = reSummary.impliedAnnualAppreciation / 100;
   let cumulativeMortgageAndIns = 0;

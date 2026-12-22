@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  DEFAULT_CONTRACT_MILESTONES,
   DEFAULT_INVESTMENT_INPUTS,
   DEFAULT_REAL_ESTATE_INPUTS,
   RISK_PROFILES,
@@ -16,6 +17,7 @@ describe('Financial Math Audit — Golden Reference Suite', () => {
 
       const res = simulateRealEstate({
         ...DEFAULT_REAL_ESTATE_INPUTS,
+        scheduleMode: 'even',
         graceMode: 'none',
         gradualDrawdown: false,
       });
@@ -25,7 +27,9 @@ describe('Financial Math Audit — Golden Reference Suite', () => {
     it('computes 1,500,000 ILS, 4.7%, 30y with 36m Partial Grace (324m remaining) within ±5 ILS of 8,180 ILS', () => {
       const res = simulateRealEstate({
         ...DEFAULT_REAL_ESTATE_INPUTS,
+        scheduleMode: 'even',
         graceMode: 'partial',
+        constructionMonths: 36,
       });
       expect(Math.abs(res.fullMonthlyMortgagePayment - 8180)).toBeLessThanOrEqual(5);
     });
@@ -35,7 +39,7 @@ describe('Financial Math Audit — Golden Reference Suite', () => {
         ...DEFAULT_REAL_ESTATE_INPUTS,
         graceMode: 'full',
       });
-      const endOfConstructionRow = res.rows[DEFAULT_REAL_ESTATE_INPUTS.constructionMonths - 1];
+      const endOfConstructionRow = res.rows[res.effectiveConstructionMonths - 1];
       expect(endOfConstructionRow.remainingBalance).toBeGreaterThan(1_500_000);
       expect(res.fullMonthlyMortgagePayment).toBeGreaterThan(8180);
     });
@@ -60,7 +64,6 @@ describe('Financial Math Audit — Golden Reference Suite', () => {
       expect(Math.abs(res.indexedCostBasis - 128_008)).toBeLessThanOrEqual(10);
       expect(Math.abs(res.estimatedTaxAtExit - 21_971)).toBeLessThanOrEqual(10);
       expect(Math.abs(res.netFinalBalanceNominal - 193_921)).toBeLessThanOrEqual(10);
-      // Real purchasing power deflation: net / 1.025^10
       const expectedReal = res.netFinalBalanceNominal / Math.pow(1.025, 10);
       expect(Math.abs(res.netFinalBalanceReal - expectedReal)).toBeLessThanOrEqual(1);
     });
@@ -121,8 +124,81 @@ describe('Financial Math Audit — Golden Reference Suite', () => {
     });
   });
 
-  describe('5. Net Profit Accounting Identity & Mirror Comparison Consistency', () => {
-    it('preserves exact netProfit accounting identity within ±1 ILS across all 3 grace modes and Cash Cushion > 0', () => {
+  describe('5. Exact Contractual Payment Schedule, Waterfall & Madad Rules', () => {
+    it('ensures total contractual milestone percentages strictly sum to 100%', () => {
+      const sum = DEFAULT_CONTRACT_MILESTONES.reduce((acc, m) => acc + m.percentage, 0);
+      expect(sum).toBe(100);
+      expect(DEFAULT_CONTRACT_MILESTONES.length).toBe(8);
+    });
+
+    it('allocates first 20% (7%+13%) fully to equity when equity >= 20% and flags exact gap when equity < 20%', () => {
+      // Equity = 360,000 (exactly 20% of 1.8M)
+      const resExact20 = simulateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        initialEquity: 360_000,
+        mortgageAmount: 1_440_000,
+      });
+      expect(resExact20.upfrontEquityGap).toBe(0);
+      expect(resExact20.computedMilestones[0].equityPortion).toBe(126_000);
+      expect(resExact20.computedMilestones[0].mortgageDrawdown).toBe(0);
+      expect(resExact20.computedMilestones[1].equityPortion).toBe(234_000);
+      expect(resExact20.computedMilestones[1].mortgageDrawdown).toBe(0);
+      expect(resExact20.firstDrawdownDateYM).toBe('2027-07');
+
+      // Default equity = 300,000 (< 360,000) -> 60,000 gap flagged
+      const resGap = simulateRealEstate(DEFAULT_REAL_ESTATE_INPUTS);
+      expect(resGap.upfront20PercentRequired).toBe(360_000);
+      expect(resGap.upfrontEquityGap).toBe(60_000);
+      expect(resGap.computedMilestones[1].mortgageDrawdown).toBe(60_000);
+    });
+
+    it('computes strictly 0 ILS Madad for milestones 2.2.1 & 2.2.2 and 50% indexed capped at handover for 2.2.3-2.2.8', () => {
+      const res = simulateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        annualMadadRate: 2.5,
+        autoCalculateMadad: true,
+      });
+      expect(res.computedMilestones[0].madadCost).toBe(0);
+      expect(res.computedMilestones[1].madadCost).toBe(0);
+
+      for (let i = 2; i < 8; i++) {
+        expect(res.computedMilestones[i].madadCost).toBeGreaterThan(0);
+      }
+
+      // Verify cap at handoverDate (if milestone date is pushed past handoverDate, Madad stays capped)
+      const pushedMilestones = DEFAULT_CONTRACT_MILESTONES.map((m, idx) =>
+        idx === 7 ? { ...m, dateISO: '2030-12-31' } : m
+      );
+      const resCapped = simulateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        contractMilestones: pushedMilestones,
+        annualMadadRate: 2.5,
+      });
+      const resAtHandover = simulateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        contractMilestones: DEFAULT_CONTRACT_MILESTONES.map((m, idx) =>
+          idx === 7 ? { ...m, dateISO: '2029-09-15' } : m
+        ),
+        annualMadadRate: 2.5,
+      });
+      expect(resCapped.computedMilestones[7].madadCost).toBeCloseTo(
+        resAtHandover.computedMilestones[7].madadCost,
+        4
+      );
+    });
+
+    it('runs construction from Jul 2027 to Sep 2029 (~26-27 months) and preserves exact netProfit identity across all 3 grace modes', () => {
+      // With 20% equity (360K), first mortgage drawdown is Jul 2027 -> handover Sep 2029
+      const res20 = simulateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        initialEquity: 360_000,
+        mortgageAmount: 1_440_000,
+      });
+      expect(res20.firstDrawdownDateYM).toBe('2027-07');
+      expect(res20.keyHandoverDateYM).toBe('2029-09');
+      expect(res20.effectiveConstructionMonths).toBeGreaterThanOrEqual(26);
+      expect(res20.effectiveConstructionMonths).toBeLessThanOrEqual(27);
+
       const configs = [
         { ...DEFAULT_REAL_ESTATE_INPUTS, graceMode: 'none' as const },
         { ...DEFAULT_REAL_ESTATE_INPUTS, graceMode: 'partial' as const },
@@ -135,11 +211,13 @@ describe('Financial Math Audit — Golden Reference Suite', () => {
         const identityProfit =
           res.cashFromSale +
           res.totalNetRentReceived -
-          (res.effectiveInitialEquity + cfg.ancillaryCosts + res.totalMortgageAndInsurancePaid);
+          (res.effectiveInitialEquity + res.effectiveAncillaryCosts + res.totalMortgageAndInsurancePaid);
         expect(Math.abs(res.netProfit - identityProfit)).toBeLessThanOrEqual(1);
       }
     });
+  });
 
+  describe('6. Mirror Comparison & Track Naming', () => {
     it('matches Tab 3 Mirror Mode totalOutOfPocket with Tab 1 and responds accurately to 0% vs 4% appreciation', () => {
       const reBase = simulateRealEstate(DEFAULT_REAL_ESTATE_INPUTS);
       const invBase = simulateInvestment(DEFAULT_INVESTMENT_INPUTS);
@@ -150,7 +228,9 @@ describe('Financial Math Audit — Golden Reference Suite', () => {
         invBase,
         'mirror'
       );
-      expect(Math.abs(compBase.capitalMarketOutOfPocket - compBase.realEstateOutOfPocket)).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(compBase.capitalMarketOutOfPocket - compBase.realEstateOutOfPocket)
+      ).toBeLessThanOrEqual(1);
 
       const re0 = simulateRealEstate({ ...DEFAULT_REAL_ESTATE_INPUTS, annualAppreciation: 0 });
       const re4 = simulateRealEstate({ ...DEFAULT_REAL_ESTATE_INPUTS, annualAppreciation: 4 });

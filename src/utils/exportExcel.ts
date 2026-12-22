@@ -128,14 +128,10 @@ export async function exportSimulationToExcel(
   const riskLabel =
     RISK_PROFILES.find((p) => p.id === state.investment.riskProfile)?.label ?? 'מותאם אישית';
 
-  const effectiveAncillary = state.realEstate.useAncillaryBreakdown
-    ? state.realEstate.ancillaryBreakdown.indexCost +
-      state.realEstate.ancillaryBreakdown.legalAdvisorCost +
-      state.realEstate.ancillaryBreakdown.acEquipmentCost
-    : state.realEstate.ancillaryCosts;
+  const effectiveAncillary = reSummary.effectiveAncillaryCosts;
 
   const lotteryLabel = formatHebrewMonthYear(state.realEstate.lotteryDate, false);
-  const drawdownLabel = formatHebrewMonthYear(state.realEstate.firstDrawdownDate, false);
+  const drawdownLabel = formatHebrewMonthYear(reSummary.firstDrawdownDateYM, false);
 
   // =========================================================================
   // SHEET 1: סיכום והשוואה
@@ -310,6 +306,40 @@ export async function exportSimulationToExcel(
   });
 
   ws2.addRow([]);
+  if (state.realEstate.scheduleMode !== 'even' && reSummary.computedMilestones.length > 0) {
+    const hMs = ws2.addRow([
+      'סעיף חוזה',
+      'תאריך',
+      'אחוז',
+      'סכום תשלום',
+      'מהון עצמי',
+      'משיכה ממשכנתא',
+      'מצטבר משכנתא',
+      'החזר (גרייס חלקי)',
+      'החזר (ללא גרייס)',
+      'מדד תשומות משוער',
+    ]);
+    styleHeaderRow(hMs);
+    reSummary.computedMilestones.forEach((ms, idx) => {
+      const r = ws2.addRow([
+        ms.clause,
+        ms.dateDisplay,
+        ms.percentage / 100,
+        Math.round(ms.totalAmount),
+        Math.round(ms.equityPortion),
+        Math.round(ms.mortgageDrawdown),
+        Math.round(ms.cumulativeMortgage),
+        Math.round(ms.paymentPartialGrace),
+        Math.round(ms.paymentNoGrace),
+        Math.round(ms.madadCost),
+      ]);
+      r.eachCell((cell, colNum) => {
+        const fmt = colNum === 3 ? PERCENT_FMT : colNum >= 4 ? CURRENCY_FMT : undefined;
+        styleDataCell(cell, idx % 2 === 1, fmt, colNum === 1);
+      });
+    });
+    ws2.addRow([]);
+  }
   const hSched = ws2.addRow([
     'חודש',
     'תאריך',

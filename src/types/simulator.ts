@@ -1,6 +1,7 @@
 export type GraceMode = 'none' | 'partial' | 'full';
 export type SalePriceMode = 'appreciation' | 'manual';
 export type TaxTrack = 'real25' | 'nominal15' | 'exempt';
+export type ScheduleMode = 'contract' | 'even';
 export type RiskProfileId =
   | 'moneyMarket'
   | 'bonds25'
@@ -14,6 +15,37 @@ export type RiskProfileId =
 export type ComparisonMode = 'mirror' | 'custom';
 export type ActiveTab = 'realEstate' | 'investment' | 'comparison';
 export type LegalSaleRuleTriggered = 'lottery7' | 'key5' | 'manual';
+
+export interface ContractMilestone {
+  id: string;
+  clause: string; // e.g., '2.2.1'
+  label: string;
+  percentage: number; // e.g., 7, 13, 14, 10 (sums to 100)
+  dateISO: string; // YYYY-MM-DD
+  indexationRate: number; // 0 for exempt, 0.5 for 50% indexed
+  note?: string;
+}
+
+export interface ComputedMilestoneRow {
+  id: string;
+  clause: string;
+  label: string;
+  dateISO: string;
+  dateDisplay: string; // DD.MM.YYYY
+  dateYM: string; // YYYY-MM
+  dateLabel: string; // יול׳ 27
+  percentage: number;
+  indexationRate: number;
+  totalAmount: number;
+  equityPortion: number;
+  mortgageDrawdown: number;
+  cumulativeMortgage: number;
+  paymentPartialGrace: number;
+  paymentNoGrace: number;
+  paymentFullGrace: number;
+  madadCost: number;
+  note?: string;
+}
 
 export interface HouseholdExpenses {
   currentRent: number;
@@ -35,7 +67,19 @@ export interface AncillaryBreakdown {
 }
 
 export interface RealEstateInputs {
-  firstDrawdownDate: string;
+  // Schedule Mode & Exact Contract Dates
+  scheduleMode: ScheduleMode; // 'contract' (default) | 'even'
+  contractSigningDate: string; // YYYY-MM-DD (default '2026-12-22')
+  handoverDate: string; // YYYY-MM-DD (default '2029-09-15')
+  contractMilestones: ContractMilestone[];
+
+  // Even-tranches fallback fields
+  firstDrawdownDate: string; // YYYY-MM
+  constructionMonths: number;
+  numTranches: number;
+  gradualDrawdown: boolean;
+
+  // Deal & Mortgage
   contractPrice: number;
   marketValue: number;
   initialEquity: number;
@@ -46,10 +90,8 @@ export interface RealEstateInputs {
   loanTermYears: number;
   monthlyInsurance: number;
   graceMode: GraceMode;
-  gradualDrawdown: boolean;
-  constructionMonths: number;
-  numTranches: number;
 
+  // Household Cash Flow
   netIncome: number;
   separateBankIncome: boolean;
   bankRecognizedIncome: number;
@@ -61,11 +103,14 @@ export interface RealEstateInputs {
   tempExpenseMonths: number;
   otherLoans: number;
 
+  // Rental, Madad, Ancillary & Exit
   lotteryDate: string;
   autoLegalSaleRule: boolean;
   rentalMonths: number;
   expectedRent: number;
   vacancyRate: number;
+  autoCalculateMadad: boolean; // default ON
+  annualMadadRate: number; // default 2.5%
   ancillaryCosts: number;
   ancillaryBreakdown: AncillaryBreakdown;
   useAncillaryBreakdown: boolean;
@@ -138,12 +183,21 @@ export interface TrancheComparisonRow {
 
 export interface RealEstateSummary {
   rows: RealEstateMonthRow[];
+  effectiveConstructionMonths: number;
   effectiveRentalMonths: number;
   totalMonths: number;
   totalYears: number;
+  // Contractual Schedule & Madad
+  computedMilestones: ComputedMilestoneRow[];
+  totalAutoMadad: number;
+  effectiveAncillaryCosts: number;
+  upfront20PercentRequired: number;
+  upfrontEquityGap: number; // > 0 if effectiveInitialEquity < 20% of contractPrice
+  // Calendar Milestones
   firstDrawdownDateYM: string;
   keyHandoverDateYM: string;
   keyHandoverDateLabel: string;
+  handoverDateDisplay: string; // e.g., '15.09.2029'
   exitDateYM: string;
   exitDateLabel: string;
   earliestExemptDateYM: string;
@@ -151,6 +205,8 @@ export interface RealEstateSummary {
   legalSaleRuleTriggered: LegalSaleRuleTriggered;
   daycareEndMonth: number | null;
   daycareEndDateLabel: string | null;
+  firstMajorTrancheDateLabel: string | null;
+  // Deal & Cushion Metrics
   effectiveMortgageAmount: number;
   effectiveInitialEquity: number;
   cushionMonthlyPaymentDelta: number;
@@ -279,8 +335,92 @@ export interface ComparisonSummary {
   stockReturnRates: number[];
 }
 
+export const DEFAULT_CONTRACT_MILESTONES: ContractMilestone[] = [
+  {
+    id: 'm1',
+    clause: '2.2.1',
+    label: 'חתימה + 2 ימי עסקים',
+    percentage: 7,
+    dateISO: '2026-12-24',
+    indexationRate: 0,
+    note: 'פטור ממדד',
+  },
+  {
+    id: 'm2',
+    clause: '2.2.2',
+    label: 'חתימה + 45 יום',
+    percentage: 13,
+    dateISO: '2027-02-05',
+    indexationRate: 0,
+    note: 'פטור ממדד',
+  },
+  {
+    id: 'm3',
+    clause: '2.2.3',
+    label: 'פעימה 3 (בכפוף להיתר בנייה)',
+    percentage: 14,
+    dateISO: '2027-07-26',
+    indexationRate: 0.5,
+    note: '50% צמוד מדד',
+  },
+  {
+    id: 'm4',
+    clause: '2.2.4',
+    label: 'פעימה 4',
+    percentage: 14,
+    dateISO: '2028-01-26',
+    indexationRate: 0.5,
+    note: '50% צמוד מדד',
+  },
+  {
+    id: 'm5',
+    clause: '2.2.5',
+    label: 'פעימה 5',
+    percentage: 14,
+    dateISO: '2028-06-26',
+    indexationRate: 0.5,
+    note: '50% צמוד מדד',
+  },
+  {
+    id: 'm6',
+    clause: '2.2.6',
+    label: 'פעימה 6',
+    percentage: 14,
+    dateISO: '2028-11-26',
+    indexationRate: 0.5,
+    note: '50% צמוד מדד',
+  },
+  {
+    id: 'm7',
+    clause: '2.2.7',
+    label: 'פעימה 7',
+    percentage: 14,
+    dateISO: '2029-04-26',
+    indexationRate: 0.5,
+    note: '50% צמוד מדד',
+  },
+  {
+    id: 'm8',
+    clause: '2.2.8',
+    label: '7 ימים לפני מסירה',
+    percentage: 10,
+    dateISO: '2029-09-08',
+    indexationRate: 0.5,
+    note: '50% צמוד מדד (מסירה 15.09.2029)',
+  },
+];
+
 export const DEFAULT_REAL_ESTATE_INPUTS: RealEstateInputs = {
+  scheduleMode: 'contract',
+  contractSigningDate: '2026-12-22',
+  handoverDate: '2029-09-15',
+  contractMilestones: DEFAULT_CONTRACT_MILESTONES,
+
   firstDrawdownDate: '2027-07',
+  constructionMonths: 36,
+  numTranches: 7,
+  gradualDrawdown: true,
+
   contractPrice: 1_800_000,
   marketValue: 2_300_000,
   initialEquity: 300_000,
@@ -291,9 +431,6 @@ export const DEFAULT_REAL_ESTATE_INPUTS: RealEstateInputs = {
   loanTermYears: 30,
   monthlyInsurance: 200,
   graceMode: 'partial',
-  gradualDrawdown: true,
-  constructionMonths: 36,
-  numTranches: 7,
 
   netIncome: 27_000,
   separateBankIncome: true,
@@ -322,6 +459,8 @@ export const DEFAULT_REAL_ESTATE_INPUTS: RealEstateInputs = {
   rentalMonths: 36,
   expectedRent: 5_500,
   vacancyRate: 5,
+  autoCalculateMadad: true,
+  annualMadadRate: 2.5,
   ancillaryCosts: 130_000,
   ancillaryBreakdown: {
     indexCost: 65_000,

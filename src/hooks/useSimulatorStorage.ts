@@ -28,6 +28,11 @@ function mergeWithDefaults(parsed: Partial<SimulatorState> | null): SimulatorSta
     realEstate: {
       ...DEFAULT_SIMULATOR_STATE.realEstate,
       ...(parsed.realEstate ?? {}),
+      contractMilestones:
+        Array.isArray(parsed.realEstate?.contractMilestones) &&
+        parsed.realEstate.contractMilestones.length > 0
+          ? parsed.realEstate.contractMilestones
+          : DEFAULT_SIMULATOR_STATE.realEstate.contractMilestones,
       expenses: {
         ...DEFAULT_SIMULATOR_STATE.realEstate.expenses,
         ...(parsed.realEstate?.expenses ?? {}),

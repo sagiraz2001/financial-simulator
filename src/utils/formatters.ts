@@ -32,11 +32,42 @@ const HEBREW_MONTHS_SHORT = [
 ];
 
 export function parseYM(ym: string, fallback = '2027-07'): { year: number; month: number } {
-  const safe = /^\d{4}-\d{2}$/.test(ym) ? ym : fallback;
+  const safe = /^\d{4}-\d{2}/.test(ym) ? ym.slice(0, 7) : fallback;
   const [yStr, mStr] = safe.split('-');
   const year = Number(yStr);
   const month = Math.min(12, Math.max(1, Number(mStr)));
   return { year, month };
+}
+
+export function dateISOToYM(dateISO: string, fallback = '2027-07'): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateISO)) {
+    return dateISO.slice(0, 7);
+  }
+  return fallback;
+}
+
+export function formatDateISODotted(dateISO: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateISO)) return dateISO;
+  const [y, m, d] = dateISO.split('-');
+  return `${d}.${m}.${y}`;
+}
+
+export function daysBetweenISO(fromISO: string, toISO: string): number {
+  const a = new Date(`${fromISO}T00:00:00Z`).getTime();
+  const b = new Date(`${toISO}T00:00:00Z`).getTime();
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+  return Math.max(0, (b - a) / (1000 * 60 * 60 * 24));
+}
+
+export function addDaysISO(dateISO: string, days: number): string {
+  const d = new Date(`${dateISO}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return dateISO;
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+export function minDateISO(a: string, b: string): string {
+  return a <= b ? a : b;
 }
 
 export function addMonthsYM(ym: string, deltaMonths: number): string {
