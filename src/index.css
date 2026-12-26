@@ -9,11 +9,42 @@
   body {
     background-color: #F8FAFC;
     color: #0F172A;
+    font-variant-numeric: tabular-nums;
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@keyframes tabFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dropdownIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-tab-in {
+  animation: tabFadeIn 170ms ease-out both;
+}
+
+.animate-dropdown-in {
+  animation: dropdownIn 150ms ease-out both;
 }
 
 /* Custom Range Slider Styling (RTL-aware) */
@@ -26,6 +57,10 @@ input[type="range"].fin-slider {
   cursor: pointer;
 }
 
+input[type="range"].fin-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.22), 0 1px 4px rgba(15, 23, 42, 0.25);
+}
+
 input[type="range"].fin-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
@@ -35,13 +70,20 @@ input[type="range"].fin-slider::-webkit-slider-thumb {
   background: #4F46E5;
   border: 2.5px solid #FFFFFF;
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
-  cursor: pointer;
-  transition: transform 0.12s ease, background-color 0.12s ease;
+  cursor: grab;
+  transition: transform 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 input[type="range"].fin-slider::-webkit-slider-thumb:hover {
   transform: scale(1.12);
   background: #4338CA;
+  box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.14), 0 1px 4px rgba(15, 23, 42, 0.25);
+}
+
+input[type="range"].fin-slider:active::-webkit-slider-thumb {
+  cursor: grabbing;
+  transform: scale(1.16);
+  box-shadow: 0 0 0 5px rgba(79, 70, 229, 0.22), 0 1px 4px rgba(15, 23, 42, 0.28);
 }
 
 input[type="range"].fin-slider::-moz-range-thumb {
@@ -51,8 +93,27 @@ input[type="range"].fin-slider::-moz-range-thumb {
   background: #4F46E5;
   border: 2.5px solid #FFFFFF;
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
-  cursor: pointer;
-  transition: transform 0.12s ease, background-color 0.12s ease;
+  cursor: grab;
+  transition: transform 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+input[type="range"].fin-slider::-moz-range-thumb:hover {
+  transform: scale(1.12);
+  background: #4338CA;
+  box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.14), 0 1px 4px rgba(15, 23, 42, 0.25);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-tab-in,
+  .animate-dropdown-in {
+    animation: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Print / Vector PDF Styling */

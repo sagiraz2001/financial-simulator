@@ -931,10 +931,10 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                     key={v.id}
                     type="button"
                     onClick={() => setChartView(v.id)}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all ${
                       chartView === v.id
-                        ? 'bg-white text-indigo-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white text-indigo-700 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
                     }`}
                   >
                     {v.label}
@@ -950,7 +950,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                     data={growthChartData}
                     margin={{ top: 14, right: 14, left: 6, bottom: 5 }}
                   >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.7} vertical={false} />
                     <XAxis
                       dataKey="year"
                       tick={{ fontSize: 11, fill: '#64748B' }}
@@ -971,19 +971,27 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                         return (
                           <div
                             dir="rtl"
-                            className="bg-white border border-slate-200 rounded-xl shadow-lg p-3 text-xs space-y-1 tabular-nums"
+                            className="bg-white border border-slate-200 rounded-xl shadow-lg p-3 text-xs space-y-1.5 tabular-nums min-w-[200px]"
                           >
-                            <div className="font-bold text-slate-900">{d.year}</div>
+                            <div className="font-bold text-slate-900 border-b border-slate-100 pb-1">
+                              {d.year}
+                            </div>
                             <div className="flex justify-between gap-4">
                               <span className="text-slate-500">הפקדה חודשית:</span>
-                              <span className="font-semibold">{formatILS(d.monthlyAtYearEnd)}</span>
+                              <span className="font-semibold text-slate-800">{formatILS(d.monthlyAtYearEnd)}</span>
                             </div>
-                            <div className="flex justify-between gap-4">
-                              <span className="text-slate-500">סך הפקדות:</span>
-                              <span className="font-semibold">{formatILS(d.deposits)}</span>
+                            <div className="flex items-center justify-between gap-4">
+                              <span className="inline-flex items-center gap-1.5 text-slate-500">
+                                <span className="w-2 h-2 rounded-full bg-slate-400 shrink-0" />
+                                סך הפקדות:
+                              </span>
+                              <span className="font-semibold text-slate-800">{formatILS(d.deposits)}</span>
                             </div>
-                            <div className="flex justify-between gap-4">
-                              <span className="text-slate-500">רווח נטו:</span>
+                            <div className="flex items-center justify-between gap-4">
+                              <span className="inline-flex items-center gap-1.5 text-slate-500">
+                                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                                רווח נטו:
+                              </span>
                               <span
                                 className={`font-semibold ${
                                   d.actualProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'
@@ -993,7 +1001,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                               </span>
                             </div>
                             <div className="flex justify-between gap-4 pt-1 border-t border-slate-100">
-                              <span className="font-bold">שווי נטו:</span>
+                              <span className="font-bold text-slate-900">שווי נטו:</span>
                               <span className="font-extrabold text-indigo-700">
                                 {formatILS(d.totalNet)}
                               </span>

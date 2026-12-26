@@ -54,6 +54,7 @@ import { MaaravaProfileDrawer } from './MaaravaProfileDrawer';
 import { HoldVsSellView } from './HoldVsSellView';
 import { DeductionReceiptLine, NetProfitDisclaimer } from './NetProfitDisclaimer';
 import { ResetDefaultButton } from './ResetDefaultButton';
+import { KpiFormulaPopover } from './KpiFormulaPopover';
 
 interface RealEstateTabProps {
   inputs: RealEstateInputs;
@@ -1989,7 +1990,45 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <div className="text-xs text-slate-500 font-medium">מזומן ביד במכירה</div>
+              <div className="flex items-center justify-between gap-1">
+                <div className="text-xs text-slate-500 font-medium">מזומן ביד במכירה</div>
+                <KpiFormulaPopover
+                  title="חישוב מזומן ביד במכירה"
+                  align="left"
+                  lines={[
+                    {
+                      label: 'מחיר מכירה משוער',
+                      value: formatILS(defl(summary.expectedSalePrice)),
+                      tone: 'positive',
+                    },
+                    {
+                      label: 'יתרת משכנתא במכירה',
+                      value: `−${formatILS(defl(summary.remainingBalanceAtExit))}`,
+                      tone: 'negative',
+                    },
+                    {
+                      label: 'עלויות מכירה ומס שבח',
+                      value: `−${formatILS(defl(inputs.sellingCosts + summary.capitalGainsTax))}`,
+                      tone: 'negative',
+                    },
+                    ...(summary.remainingGapDebtAtExit > 0
+                      ? [
+                          {
+                            label: 'פירעון גישור 45 יום',
+                            value: `−${formatILS(defl(summary.remainingGapDebtAtExit))}`,
+                            tone: 'negative' as const,
+                          },
+                        ]
+                      : []),
+                    {
+                      label: 'מזומן נטו ביד',
+                      value: formatILS(displayCashFromSale),
+                      tone: 'total',
+                    },
+                  ]}
+                  footer={showRealValues ? 'כל הסכומים מוצגים בכוח קנייה ריאלי 2026.' : undefined}
+                />
+              </div>
               <div className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums mt-1">
                 {formatILS(displayCashFromSale)}
               </div>
@@ -2011,7 +2050,45 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <div className="text-xs text-slate-500 font-medium">כשירות בנקאית (DTI)</div>
+              <div className="flex items-center justify-between gap-1">
+                <div className="text-xs text-slate-500 font-medium">כשירות בנקאית (DTI)</div>
+                <KpiFormulaPopover
+                  title="חישוב יחס החזר להכנסה (DTI)"
+                  align="left"
+                  lines={[
+                    {
+                      label: 'החזר משכנתא מלא',
+                      value: formatILS(summary.fullMonthlyMortgagePayment),
+                    },
+                    ...(inputs.otherLoans > 0
+                      ? [
+                          {
+                            label: 'הלוואות קיימות',
+                            value: `+${formatILS(inputs.otherLoans)}`,
+                          },
+                        ]
+                      : []),
+                    ...(summary.gapLoanMonthlyPayment > 0
+                      ? [
+                          {
+                            label: 'הלוואה משלימה (45 יום)',
+                            value: `+${formatILS(summary.gapLoanMonthlyPayment)}`,
+                          },
+                        ]
+                      : []),
+                    {
+                      label: 'הכנסה מוכרת ע"י הבנק',
+                      value: `÷ ${formatILS(summary.effectiveBankIncome)}`,
+                    },
+                    {
+                      label: 'יחס החזר בנקאי (DTI)',
+                      value: formatPercent(summary.dtiPercent),
+                      tone: 'total',
+                    },
+                  ]}
+                  footer={`יחס החזר מול הכנסה נטו בפועל (${formatILS(inputs.netIncome)}): ${formatPercent(summary.actualDtiPercent)}`}
+                />
+              </div>
               <div className="flex items-baseline gap-1.5 mt-1">
                 <span
                   className={`text-lg sm:text-xl font-extrabold tabular-nums ${dtiConfig.valueClass}`}
@@ -2060,7 +2137,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 sm:flex sm:items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
+              <div className="grid grid-cols-2 sm:flex sm:items-center gap-1 p-1 bg-slate-100/90 rounded-xl w-full sm:w-auto">
                 {(
                   [
                     { id: 'cashflow', label: 'תזרים חודשי' },
@@ -2073,10 +2150,10 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     key={v.id}
                     type="button"
                     onClick={() => setChartView(v.id)}
-                    className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-all ${
+                    className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all ${
                       chartView === v.id
-                        ? 'bg-white text-indigo-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white text-indigo-700 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
                     }`}
                   >
                     {v.label}
@@ -2091,7 +2168,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart
                       data={cashFlowData}
-                      margin={{ top: 18, right: 26, left: 6, bottom: 8 }}
+                      margin={{ top: 22, right: 26, left: 6, bottom: 8 }}
                     >
                       <defs>
                         <linearGradient id="disposableGradCalm" x1="0" y1="0" x2="0" y2="1">
@@ -2099,7 +2176,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                           <stop offset="95%" stopColor="#4F46E5" stopOpacity={0.01} />
                         </linearGradient>
                       </defs>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                      <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.7} vertical={false} />
                       <XAxis
                         dataKey="dateLabel"
                         tick={{ fontSize: 11, fill: '#64748B' }}
@@ -2121,10 +2198,11 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                           return (
                             <div
                               dir="rtl"
-                              className="bg-white border border-slate-200 rounded-xl shadow-lg p-3 text-xs space-y-1.5 tabular-nums"
+                              className="bg-white border border-slate-200 rounded-xl shadow-lg p-3 text-xs space-y-1.5 tabular-nums min-w-[205px]"
                             >
-                              <div className="font-bold text-slate-900">
-                                {d.dateFullLabel} • {d.phase}
+                              <div className="font-bold text-slate-900 border-b border-slate-100 pb-1 flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" />
+                                <span>{d.dateFullLabel} • {d.phase}</span>
                               </div>
                               <div className="flex justify-between gap-5">
                                 <span className="text-slate-500">תזרים חודשי פנוי:</span>
@@ -2161,10 +2239,12 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                           stroke="#F59E0B"
                           strokeDasharray="3 3"
                           label={{
-                            value: 'פעימה 14%',
-                            position: 'insideTopLeft',
+                            value: 'תחילת בנייה',
+                            position: 'insideTopRight',
+                            dy: 12,
                             fill: '#B45309',
                             fontSize: 10,
+                            fontWeight: 600,
                           }}
                         />
                       )}
@@ -2173,12 +2253,6 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                           x={daycareEndDateTick}
                           stroke="#10B981"
                           strokeDasharray="3 3"
-                          label={{
-                            value: 'גן עירייה',
-                            position: 'insideBottomLeft',
-                            fill: '#059669',
-                            fontSize: 10,
-                          }}
                         />
                       )}
                       {keyHandoverDateTick && (
@@ -2188,9 +2262,11 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                           strokeDasharray="3 3"
                           label={{
                             value: 'מסירה והשכרה',
-                            position: 'insideTopRight',
+                            position: 'insideTopLeft',
+                            dy: 22,
                             fill: '#4338CA',
                             fontSize: 10,
+                            fontWeight: 600,
                           }}
                         />
                       )}
@@ -2202,8 +2278,11 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                           label={{
                             value: 'מכירה',
                             position: 'insideBottomRight',
+                            dx: -4,
+                            dy: -6,
                             fill: '#475569',
                             fontSize: 10,
+                            fontWeight: 600,
                           }}
                         />
                       )}

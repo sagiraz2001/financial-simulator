@@ -126,7 +126,20 @@ export const App: React.FC = () => {
   };
 
   const scrollToCharts = () => {
-    chartsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const target = chartsSectionRef.current;
+    if (!target) return;
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    target.classList.add(
+      'ring-2',
+      'ring-indigo-500/40',
+      'ring-offset-4',
+      'rounded-2xl',
+      'transition-shadow',
+      'duration-300'
+    );
+    window.setTimeout(() => {
+      target.classList.remove('ring-2', 'ring-indigo-500/40', 'ring-offset-4');
+    }, 650);
   };
 
   const reNetForMobile = state.showRealValues ? reSummary.netProfitReal : reSummary.netProfit;
@@ -158,7 +171,7 @@ export const App: React.FC = () => {
         : null;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
+    <div className="min-h-screen flex flex-col bg-slate-50/80 text-slate-900">
       <Header
         activeTab={activeTab}
         onTabChange={setActiveTab}
@@ -207,7 +220,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={migrateLocalToCloud}
-                className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold transition-colors whitespace-nowrap"
+                className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all whitespace-nowrap"
               >
                 שמור לענן
               </button>
@@ -215,7 +228,7 @@ export const App: React.FC = () => {
                 type="button"
                 onClick={dismissLocalMigration}
                 aria-label="התעלם מהעלאת נתונים מקומיים"
-                className="p-1.5 rounded-lg text-indigo-700 hover:bg-indigo-100 transition-colors"
+                className="p-1.5 rounded-lg text-indigo-700 hover:bg-indigo-100 cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -223,44 +236,46 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {activeTab === 'realEstate' && (
-          <RealEstateTab
-            inputs={state.realEstate}
-            summary={reSummary}
-            holdSummary={holdSummary}
-            invInputs={investmentInputsSynced}
-            showRealValues={state.showRealValues}
-            onChange={updateRealEstate}
-            chartsSectionRef={chartsSectionRef}
-          />
-        )}
+        <div key={activeTab} className="animate-tab-in">
+          {activeTab === 'realEstate' && (
+            <RealEstateTab
+              inputs={state.realEstate}
+              summary={reSummary}
+              holdSummary={holdSummary}
+              invInputs={investmentInputsSynced}
+              showRealValues={state.showRealValues}
+              onChange={updateRealEstate}
+              chartsSectionRef={chartsSectionRef}
+            />
+          )}
 
-        {activeTab === 'investment' && (
-          <InvestmentTab
-            inputs={investmentInputsSynced}
-            summary={invSummary}
-            showRealValues={state.showRealValues}
-            onChange={updateInvestment}
-            chartsSectionRef={chartsSectionRef}
-          />
-        )}
+          {activeTab === 'investment' && (
+            <InvestmentTab
+              inputs={investmentInputsSynced}
+              summary={invSummary}
+              showRealValues={state.showRealValues}
+              onChange={updateInvestment}
+              chartsSectionRef={chartsSectionRef}
+            />
+          )}
 
-        {activeTab === 'comparison' && (
-          <ComparisonTab
-            mode={state.comparisonMode}
-            onModeChange={setComparisonMode}
-            comparison={comparison}
-            reSummary={reSummary}
-            invSummary={invSummary}
-            showRealValues={state.showRealValues}
-            annualInflation={state.investment.annualInflation}
-            investmentHorizonYears={state.investment.horizonYears}
-            onSyncInvestmentHorizon={(years) => {
-              updateInvestment({ ...investmentInputsSynced, horizonYears: years });
-              showToast('success', `תקופת שוק ההון הותאמה ל-${years} שנים`);
-            }}
-          />
-        )}
+          {activeTab === 'comparison' && (
+            <ComparisonTab
+              mode={state.comparisonMode}
+              onModeChange={setComparisonMode}
+              comparison={comparison}
+              reSummary={reSummary}
+              invSummary={invSummary}
+              showRealValues={state.showRealValues}
+              annualInflation={state.investment.annualInflation}
+              investmentHorizonYears={state.investment.horizonYears}
+              onSyncInvestmentHorizon={(years) => {
+                updateInvestment({ ...investmentInputsSynced, horizonYears: years });
+                showToast('success', `תקופת שוק ההון הותאמה ל-${years} שנים`);
+              }}
+            />
+          )}
+        </div>
       </main>
 
       <footer className="no-print border-t border-slate-200/80 bg-white py-4 px-4 sm:px-6 text-center text-xs text-slate-500 mb-14 lg:mb-0">

@@ -165,7 +165,7 @@ export const HoldVsSellView: React.FC<HoldVsSellViewProps> = ({
               data={chartData}
               margin={{ top: 14, right: 20, left: 6, bottom: 6 }}
             >
-              <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.7} vertical={false} />
               <XAxis
                 dataKey="label"
                 tick={{ fontSize: 11, fill: '#64748B' }}
@@ -183,23 +183,36 @@ export const HoldVsSellView: React.FC<HoldVsSellViewProps> = ({
                 content={({ active, payload }) => {
                   if (!active || !payload?.length) return null;
                   const d = payload[0].payload;
+                  const diff = d.holdNetWealth - d.sellAndInvestNetWealth;
                   return (
                     <div
                       dir="rtl"
-                      className="bg-white border border-slate-200 rounded-xl shadow-lg p-3 text-xs space-y-1 tabular-nums"
+                      className="bg-white border border-slate-200 rounded-xl shadow-lg p-3 text-xs space-y-1.5 tabular-nums min-w-[220px]"
                     >
-                      <div className="font-bold text-slate-900">
+                      <div className="font-bold text-slate-900 border-b border-slate-100 pb-1">
                         שנת {d.calendarYear} (שנה {d.yearFromHandover} מהמסירה)
                       </div>
-                      <div className="flex justify-between gap-4">
-                        <span className="text-indigo-700">המשך החזקת הדירה:</span>
-                        <span className="font-bold">{formatILS(d.holdNetWealth, true)}</span>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="inline-flex items-center gap-1.5 text-slate-600">
+                          <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" />
+                          המשך החזקת הדירה:
+                        </span>
+                        <span className="font-bold text-indigo-700">{formatILS(d.holdNetWealth, true)}</span>
                       </div>
-                      <div className="flex justify-between gap-4">
-                        <span className="text-emerald-700">מכירה מיד + שוק ההון:</span>
-                        <span className="font-bold">{formatILS(d.sellAndInvestNetWealth, true)}</span>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="inline-flex items-center gap-1.5 text-slate-600">
+                          <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                          מכירה מיד + שוק ההון:
+                        </span>
+                        <span className="font-bold text-emerald-700">{formatILS(d.sellAndInvestNetWealth, true)}</span>
                       </div>
-                      <div className="flex justify-between gap-4 pt-1 border-t border-slate-100 text-slate-600">
+                      <div className="flex justify-between gap-4 pt-1 border-t border-slate-100 text-[11px] text-slate-600">
+                        <span>{diff >= 0 ? 'יתרון להחזקה:' : 'יתרון למכירה:'}</span>
+                        <span className={`font-extrabold ${diff >= 0 ? 'text-indigo-700' : 'text-emerald-700'}`}>
+                          {formatILS(Math.abs(diff))}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-4 text-[11px] text-slate-500">
                         <span>שכירות / משכנתא חודשית:</span>
                         <span>
                           {formatILS(d.monthlyRent)} / {formatILS(d.monthlyMortgageAndIns)}

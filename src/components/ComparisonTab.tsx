@@ -452,7 +452,7 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
         <div className="h-72 sm:h-80 w-full" dir="ltr">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={timelineData} margin={{ top: 10, right: 14, left: 6, bottom: 5 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.7} vertical={false} />
               <XAxis
                 dataKey="dateLabel"
                 tick={{ fontSize: 11, fill: '#64748B' }}
@@ -471,22 +471,44 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                 content={({ active, payload }) => {
                   if (!active || !payload?.length) return null;
                   const d = payload[0].payload;
+                  const diff = d.realEstateNetProfit - d.capitalMarketNetProfit;
+                  const reLeads = diff >= 0;
                   return (
                     <div
                       dir="rtl"
-                      className="bg-white border border-slate-200 rounded-xl shadow-lg p-3 text-xs space-y-1 tabular-nums"
+                      className="bg-white border border-slate-200 rounded-xl shadow-lg p-3 text-xs space-y-1.5 tabular-nums min-w-[215px]"
                     >
-                      <div className="font-bold text-slate-900">{d.yearLabel}</div>
-                      <div className="flex justify-between gap-4">
-                        <span className="text-indigo-700">נדל&quot;ן (נטו):</span>
-                        <span className="font-bold">
+                      <div className="font-bold text-slate-900 border-b border-slate-100 pb-1">
+                        {d.yearLabel}
+                      </div>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="inline-flex items-center gap-1.5 text-slate-600">
+                          <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" />
+                          נדל&quot;ן (נטו):
+                        </span>
+                        <span className="font-bold text-indigo-700">
                           {formatILS(d.realEstateNetProfit, true)}
                         </span>
                       </div>
-                      <div className="flex justify-between gap-4">
-                        <span className="text-emerald-700">שוק ההון (נטו):</span>
-                        <span className="font-bold">
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="inline-flex items-center gap-1.5 text-slate-600">
+                          <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                          שוק ההון (נטו):
+                        </span>
+                        <span className="font-bold text-emerald-700">
                           {formatILS(d.capitalMarketNetProfit, true)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-4 pt-1 border-t border-slate-100 text-[11px]">
+                        <span className="text-slate-500">
+                          {reLeads ? 'יתרון נדל"ן:' : 'יתרון שוק ההון:'}
+                        </span>
+                        <span
+                          className={`font-extrabold ${
+                            reLeads ? 'text-indigo-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {formatILS(Math.abs(diff))}
                         </span>
                       </div>
                     </div>
