@@ -2,29 +2,33 @@ import {
   ComparisonMode,
   ComparisonPoint,
   ComparisonSummary,
+  GlobalSimulationSettings,
   InvestmentInputs,
   InvestmentSummary,
   RealEstateInputs,
   RealEstateSummary,
   SensitivityCell,
 } from '../types/simulator';
-import { addMonthsYM, formatHebrewMonthYear } from './formatters';
-import { calculateAnnualizedIRR, simulateRealEstate } from './mortgageEngine';
+import { addMonthsYM, deflateToToday, formatHebrewMonthYear } from './formatters';
+import { calculateAnnualizedIRR, calculateRealEstate } from './mortgageEngine';
 import {
   buildInvestmentDepositsSeries,
+  getCustomTaxConfig,
+  getEffectiveTradingFeePercent,
   simulateCashFlowPortfolio,
 } from './investmentEngine';
 
 /**
- * Extracts exact monthly net out-of-pocket cash flows from Tab 1's Real Estate simulation
- * (including equity, later ancillary costs, mortgage, insurance, supplemental gap loan payments, and rent)
+ * Extracts exact post-expense monthly net out-of-pocket cash flows from Tab 1's Real Estate simulation
+ * (including equity used upfront, signing fees inside equity/gap, later ancillary costs — Madad, utilities,
+ * inspection, fit-out — mortgage, insurance, supplemental gap loan payments, and net rent after vacancy & rental tax)
  * so Mirror Mode invests the exact same shekels on the exact same months.
  */
 export function extractRealEstateOutOfPocketSeries(
   reSummary: RealEstateSummary
 ): number[] {
   const deposits: number[] = new Array(reSummary.totalMonths + 1).fill(0);
-  deposits[0] = reSummary.effectiveInitialEquity + reSummary.laterAncillaryCosts;
+  deposits[0] = reSummary.equityUsedUpfront + reSummary.laterAncillaryCosts;
 
   for (const row of reSummary.rows) {
     deposits[row.month] = -row.netCashFlowToDeal;
@@ -35,18 +39,25 @@ export function extractRealEstateOutOfPocketSeries(
 export function findBreakEvenStockReturn(
   deposits: number[],
   targetNetProfit: number,
-  invInputs: InvestmentInputs
+  invInputs: InvestmentInputs,
+  annualInflation: number,
+  useRealTarget = false
 ): number | null {
+  const tradingFeePercent = getEffectiveTradingFeePercent(invInputs);
+  const customTax = getCustomTaxConfig(invInputs);
+
   const evalDiff = (annualRate: number): number => {
     const res = simulateCashFlowPortfolio(
       deposits,
       annualRate,
       invInputs.annualManagementFee,
-      0,
+      tradingFeePercent,
       invInputs.taxTrack,
-      invInputs.annualInflation
+      annualInflation,
+      customTax
     );
-    return res.netFinalBalanceNominal - res.totalDeposited - targetNetProfit;
+    const achieved = useRealTarget ? res.netProfitReal : res.netProfitNominal;
+    return achieved - targetNetProfit;
   };
 
   let low = -25;
@@ -58,10 +69,10 @@ export function findBreakEvenStockReturn(
     return null;
   }
 
-  for (let i = 0; i < 65; i++) {
+  for (let i = 0; i < 70; i++) {
     const mid = (low + high) / 2;
     const fMid = evalDiff(mid);
-    if (Math.abs(fMid) < 0.5) return mid;
+    if (Math.abs(fMid) < 0.25) return mid;
     if (fLow * fMid <= 0) {
       high = mid;
       fHigh = fMid;
@@ -74,13 +85,60 @@ export function findBreakEvenStockReturn(
   return (low + high) / 2;
 }
 
+/**
+ * Solves exact sale-price drop % at which Real Estate net profit equals targetProfit,
+ * accurately handling the piecewise Israeli Capital Gains Tax kink around the indexed purchase basis.
+ */
+function computeExactFlipSalePriceDropPercent(
+  reInputs: RealEstateInputs,
+  reSummary: RealEstateSummary,
+  targetNominalProfit: number,
+  annualInflation: number
+): number {
+  if (reSummary.expectedSalePrice <= 0) return 0;
+
+  const sellingCosts = Math.max(0, reInputs.sellingCosts || 0);
+  const fixedNonTaxSunk =
+    reSummary.remainingBalanceAtExit +
+    reSummary.remainingGapDebtAtExit +
+    sellingCosts +
+    reSummary.equityUsedUpfront +
+    reSummary.laterAncillaryCosts +
+    reSummary.totalMortgageAndInsurancePaid +
+    reSummary.totalGapLoanPaymentsMade -
+    reSummary.totalNetRentReceived;
+
+  const manualTax = reInputs.capitalGainsTaxAuto === false ? reSummary.capitalGainsTax : 0;
+  const isAutoTaxable =
+    reInputs.capitalGainsTaxAuto !== false && !reInputs.capitalGainsTaxExempt;
+
+  const baseFlipPrice = targetNominalProfit + fixedNonTaxSunk + manualTax;
+
+  let flipPrice = baseFlipPrice;
+  if (isAutoTaxable) {
+    const nominalPurchaseBasis = reInputs.contractPrice + reSummary.effectiveAncillaryCosts;
+    const indexedPurchaseBasis =
+      nominalPurchaseBasis *
+      Math.pow(1 + Math.max(0, annualInflation) / 100, reSummary.totalYears);
+    const effectiveBasis = Math.max(nominalPurchaseBasis, indexedPurchaseBasis) + sellingCosts;
+    if (baseFlipPrice > effectiveBasis) {
+      flipPrice = (baseFlipPrice - 0.25 * effectiveBasis) / 0.75;
+    }
+  }
+
+  return ((reSummary.expectedSalePrice - flipPrice) / reSummary.expectedSalePrice) * 100;
+}
+
 function computeInterimRealEstateProfits(
   reInputs: RealEstateInputs,
-  reSummary: RealEstateSummary
+  reSummary: RealEstateSummary,
+  annualInflation: number
 ): number[] {
   const effectiveAncillary = reSummary.effectiveAncillaryCosts;
   const impliedRate = reSummary.impliedAnnualAppreciation / 100;
   const waveDiscount = Math.min(50, Math.max(0, reInputs.salePriceWaveDiscountPercent || 0));
+  const sellingCosts = Math.max(0, reInputs.sellingCosts || 0);
+  const nominalPurchaseBasis = reInputs.contractPrice + effectiveAncillary;
   let cumulativeMortgageAndIns = 0;
   let cumulativeGapPaid = 0;
   let cumulativeNetRent = 0;
@@ -91,28 +149,32 @@ function computeInterimRealEstateProfits(
     cumulativeGapPaid += row.gapLoanPayment;
     cumulativeNetRent += row.effectiveRent;
 
+    const elapsedYears = row.month / 12;
     const currentMarketValue =
       reInputs.marketValue *
-      Math.pow(1 + impliedRate, row.month / 12) *
-      (1 - waveDiscount / 100);
+      Math.pow(1 + impliedRate, elapsedYears) *
+      (reInputs.salePriceMode === 'appreciation' ? 1 - waveDiscount / 100 : 1);
+
     let tax = 0;
-    if (!reInputs.capitalGainsTaxExempt) {
-      const taxableGain = Math.max(
-        0,
-        currentMarketValue - reInputs.contractPrice - effectiveAncillary - reInputs.sellingCosts
-      );
-      tax = taxableGain * 0.25;
+    if (reInputs.capitalGainsTaxAuto === false) {
+      tax = Math.max(0, reInputs.capitalGainsTaxManual ?? 0);
+    } else if (!reInputs.capitalGainsTaxExempt) {
+      const indexedBasis =
+        nominalPurchaseBasis * Math.pow(1 + Math.max(0, annualInflation) / 100, elapsedYears);
+      const effBasis = Math.max(nominalPurchaseBasis, indexedBasis) + sellingCosts;
+      tax = Math.max(0, currentMarketValue - effBasis) * 0.25;
     }
+
     const cashIfSoldNow =
       currentMarketValue -
       row.remainingBalance -
       row.remainingGapBalance -
-      reInputs.sellingCosts -
+      sellingCosts -
       tax;
     const netProfitNow =
       cashIfSoldNow +
       cumulativeNetRent -
-      (reSummary.effectiveInitialEquity +
+      (reSummary.equityUsedUpfront +
         reSummary.laterAncillaryCosts +
         cumulativeMortgageAndIns +
         cumulativeGapPaid);
@@ -125,41 +187,109 @@ function computeInterimRealEstateProfits(
   return profits;
 }
 
-export function simulateComparison(
-  reInputs: RealEstateInputs,
+function decideWinner(diff: number): 'realEstate' | 'capitalMarket' | 'tie' {
+  if (diff > 100) return 'realEstate';
+  if (diff < -100) return 'capitalMarket';
+  return 'tie';
+}
+
+/**
+ * Canonical Head-to-Head Comparison Engine (Strict SSOT).
+ * - Real Estate side ALWAYS pulls directly from realEstateResult.netProfit (exact 0-ILS diff with Tab 1).
+ * - Capital Market side in Custom Mode ALWAYS pulls directly from capitalMarketResult.netProfitNominal (exact 0-ILS diff with Tab 2).
+ * - Capital Market side in Mirror Mode feeds realEstateResult's exact post-expense cash flows through the exact same investment tax/fee engine.
+ */
+export function calculateComparison(
   reSummary: RealEstateSummary,
-  invInputs: InvestmentInputs,
   invSummary: InvestmentSummary,
-  mode: ComparisonMode
+  reInputs: RealEstateInputs,
+  invInputs: InvestmentInputs,
+  mode: ComparisonMode,
+  globalSettings: GlobalSimulationSettings = {
+    showRealValues: invInputs.showRealValues,
+    annualInflation: invInputs.annualInflation,
+  }
 ): ComparisonSummary {
+  const annualInflation = globalSettings.annualInflation ?? invInputs.annualInflation;
   const mirrorDeposits = extractRealEstateOutOfPocketSeries(reSummary);
   const { deposits: customDeposits } = buildInvestmentDepositsSeries(invInputs);
+  const tradingFeePercent = getEffectiveTradingFeePercent(invInputs);
+  const customTax = getCustomTaxConfig(invInputs);
+  const cmYears = mode === 'mirror' ? reSummary.totalYears : Math.max(1, Math.round(invInputs.horizonYears));
 
   let capitalMarketNetProfit: number;
+  let capitalMarketNetProfitReal: number;
   let capitalMarketOutOfPocket: number;
   let capitalMarketExitValue: number;
   let capitalMarketTax: number;
+  let capitalMarketManagementFeeDrag: number;
+  let capitalMarketTradingFees: number;
+  let capitalMarketTotalDeductions: number;
   let capitalMarketIrr: number;
   let timeline: ComparisonPoint[] = [];
 
-  const interimReProfits = computeInterimRealEstateProfits(reInputs, reSummary);
+  const interimReProfits = computeInterimRealEstateProfits(reInputs, reSummary, annualInflation);
 
   if (mode === 'mirror') {
     const mirrorResult = simulateCashFlowPortfolio(
       mirrorDeposits,
       invInputs.expectedAnnualReturn,
       invInputs.annualManagementFee,
-      0,
+      tradingFeePercent,
       invInputs.taxTrack,
-      invInputs.annualInflation
+      annualInflation,
+      customTax
+    );
+
+    const mirrorZeroAll =
+      invInputs.annualManagementFee > 0 || tradingFeePercent > 0
+        ? simulateCashFlowPortfolio(
+            mirrorDeposits,
+            invInputs.expectedAnnualReturn,
+            0,
+            0,
+            invInputs.taxTrack,
+            annualInflation,
+            customTax
+          )
+        : mirrorResult;
+
+    const mirrorZeroMgmt =
+      invInputs.annualManagementFee > 0
+        ? simulateCashFlowPortfolio(
+            mirrorDeposits,
+            invInputs.expectedAnnualReturn,
+            0,
+            tradingFeePercent,
+            invInputs.taxTrack,
+            annualInflation,
+            customTax
+          )
+        : mirrorResult;
+
+    const mirrorMgmtDrag = Math.max(
+      0,
+      mirrorZeroMgmt.grossFinalBalance - mirrorResult.grossFinalBalance
+    );
+    const mirrorProceedsBeforeTax = Math.max(
+      0,
+      mirrorResult.grossFinalBalance - mirrorResult.exitSellFee
+    );
+    const mirrorTotalFeeDrag = Math.max(
+      0,
+      mirrorZeroAll.grossFinalBalance - mirrorProceedsBeforeTax
     );
 
     capitalMarketOutOfPocket = mirrorResult.totalDeposited;
     capitalMarketExitValue = mirrorResult.netFinalBalanceNominal;
-    capitalMarketNetProfit = mirrorResult.netFinalBalanceNominal - mirrorResult.totalDeposited;
+    capitalMarketNetProfit = mirrorResult.netProfitNominal;
+    capitalMarketNetProfitReal = mirrorResult.netProfitReal;
     capitalMarketTax = mirrorResult.estimatedTaxAtExit;
+    capitalMarketManagementFeeDrag = mirrorMgmtDrag;
+    capitalMarketTradingFees = mirrorResult.tradingFeesPaid;
+    capitalMarketTotalDeductions = mirrorTotalFeeDrag + mirrorResult.estimatedTaxAtExit;
 
-    const mirrorIrrFlows = mirrorDeposits.map((d) => -d);
+    const mirrorIrrFlows = [...mirrorResult.actualNetFlows];
     mirrorIrrFlows[mirrorIrrFlows.length - 1] += mirrorResult.netFinalBalanceNominal;
     capitalMarketIrr = calculateAnnualizedIRR(mirrorIrrFlows);
 
@@ -171,10 +301,15 @@ export function simulateComparison(
       capitalMarketNetProfit: Math.round(mirrorResult.months[idx]?.netProfitNominal ?? 0),
     }));
   } else {
+    // STRICT SSOT: Exact equality to Tab 2
     capitalMarketOutOfPocket = invSummary.totalDeposited;
     capitalMarketExitValue = invSummary.netFinalBalanceNominal;
     capitalMarketNetProfit = invSummary.netProfitNominal;
+    capitalMarketNetProfitReal = invSummary.netProfitReal;
     capitalMarketTax = invSummary.estimatedTaxAtExit;
+    capitalMarketManagementFeeDrag = invSummary.managementFeeDrag;
+    capitalMarketTradingFees = invSummary.tradingFeesPaid;
+    capitalMarketTotalDeductions = invSummary.deductions.totalFeeAndTaxDeductions;
 
     const customIrrFlows = customDeposits.map((d) => -d);
     customIrrFlows[customIrrFlows.length - 1] += invSummary.netFinalBalanceNominal;
@@ -202,27 +337,48 @@ export function simulateComparison(
     }
   }
 
+  // STRICT SSOT: Exact equality to Tab 1
   const realEstateNetProfit = reSummary.netProfit;
+  const realEstateNetProfitReal = reSummary.netProfitReal;
+
   const profitGap = Math.abs(realEstateNetProfit - capitalMarketNetProfit);
-  let winner: 'realEstate' | 'capitalMarket' | 'tie' = 'tie';
-  if (realEstateNetProfit > capitalMarketNetProfit + 100) winner = 'realEstate';
-  else if (capitalMarketNetProfit > realEstateNetProfit + 100) winner = 'capitalMarket';
+  const profitGapReal = Math.abs(realEstateNetProfitReal - capitalMarketNetProfitReal);
+
+  const winner = decideWinner(realEstateNetProfit - capitalMarketNetProfit);
+  const winnerReal = decideWinner(realEstateNetProfitReal - capitalMarketNetProfitReal);
 
   const breakEvenDeposits = mode === 'mirror' ? mirrorDeposits : customDeposits;
   const breakEvenStockReturn = findBreakEvenStockReturn(
     breakEvenDeposits,
     realEstateNetProfit,
-    invInputs
+    invInputs,
+    annualInflation,
+    false
+  );
+  const breakEvenStockReturnReal = findBreakEvenStockReturn(
+    breakEvenDeposits,
+    realEstateNetProfitReal,
+    invInputs,
+    annualInflation,
+    true
   );
 
-  // Flip Sale Price Drop %: how much sale price can drop before RE net profit equals CM net profit
-  const taxMultiplier = reInputs.capitalGainsTaxExempt ? 1 : 0.75;
-  const requiredPriceDelta =
-    (realEstateNetProfit - capitalMarketNetProfit) / taxMultiplier;
-  const flipSalePriceDropPercent =
-    reSummary.expectedSalePrice > 0
-      ? (requiredPriceDelta / reSummary.expectedSalePrice) * 100
-      : 0;
+  const flipSalePriceDropPercent = computeExactFlipSalePriceDropPercent(
+    reInputs,
+    reSummary,
+    capitalMarketNetProfit,
+    annualInflation
+  );
+
+  // For Real mode: target RE nominal profit whose deflated value equals capitalMarketNetProfitReal
+  const targetReNominalForRealParity =
+    capitalMarketNetProfitReal * Math.pow(1 + Math.max(0, annualInflation) / 100, reSummary.totalYears);
+  const flipSalePriceDropPercentReal = computeExactFlipSalePriceDropPercent(
+    reInputs,
+    reSummary,
+    targetReNominalForRealParity,
+    annualInflation
+  );
 
   const centerApp = Number(reSummary.impliedAnnualAppreciation.toFixed(2));
   const appreciationRates = [
@@ -232,8 +388,12 @@ export function simulateComparison(
   ];
 
   const centerStock = Number(invInputs.expectedAnnualReturn.toFixed(2));
+  const lowStock =
+    centerStock >= 2.5
+      ? Number((centerStock - 2.5).toFixed(2))
+      : Number((centerStock - 2.5).toFixed(2));
   const stockReturnRates = [
-    Number(Math.max(0, centerStock - 2.5).toFixed(2)),
+    Math.max(-5, lowStock),
     centerStock,
     Number((centerStock + 2.5).toFixed(2)),
   ];
@@ -242,28 +402,44 @@ export function simulateComparison(
     const reSim =
       rIdx === 1
         ? reSummary
-        : simulateRealEstate({
-            ...reInputs,
-            salePriceMode: 'appreciation',
-            annualAppreciation: appRate,
-          });
+        : calculateRealEstate(
+            {
+              ...reInputs,
+              salePriceMode: 'appreciation',
+              annualAppreciation: appRate,
+              salePriceWaveDiscountPercent:
+                reInputs.salePriceMode === 'manual' ? 0 : reInputs.salePriceWaveDiscountPercent,
+            },
+            globalSettings
+          );
     const depositsForCell =
       mode === 'mirror' ? extractRealEstateOutOfPocketSeries(reSim) : customDeposits;
 
-    return stockReturnRates.map((stockRate) => {
-      const stockRes = simulateCashFlowPortfolio(
-        depositsForCell,
-        stockRate,
-        invInputs.annualManagementFee,
-        0,
-        invInputs.taxTrack,
-        invInputs.annualInflation
-      );
-      const stockProfit = stockRes.netFinalBalanceNominal - stockRes.totalDeposited;
+    return stockReturnRates.map((stockRate, cIdx) => {
+      const isCenter = rIdx === 1 && cIdx === 1;
+      let stockProfit: number;
+      let stockProfitReal: number;
+
+      if (isCenter) {
+        stockProfit = capitalMarketNetProfit;
+        stockProfitReal = capitalMarketNetProfitReal;
+      } else {
+        const evalRate = cIdx === 1 ? invInputs.expectedAnnualReturn : stockRate;
+        const stockRes = simulateCashFlowPortfolio(
+          depositsForCell,
+          evalRate,
+          invInputs.annualManagementFee,
+          tradingFeePercent,
+          invInputs.taxTrack,
+          annualInflation,
+          customTax
+        );
+        stockProfit = stockRes.netProfitNominal;
+        stockProfitReal = deflateToToday(stockProfit, cmYears, annualInflation, true);
+      }
+
       const diff = reSim.netProfit - stockProfit;
-      let cellWinner: 'realEstate' | 'capitalMarket' | 'tie' = 'tie';
-      if (diff > 500) cellWinner = 'realEstate';
-      else if (diff < -500) cellWinner = 'capitalMarket';
+      const diffReal = reSim.netProfitReal - stockProfitReal;
 
       return {
         appreciationRate: appRate,
@@ -271,7 +447,11 @@ export function simulateComparison(
         realEstateProfit: reSim.netProfit,
         stockProfit,
         difference: diff,
-        winner: cellWinner,
+        winner: decideWinner(diff),
+        realEstateProfitReal: reSim.netProfitReal,
+        stockProfitReal,
+        differenceReal: diffReal,
+        winnerReal: decideWinner(diffReal),
       };
     });
   });
@@ -279,22 +459,50 @@ export function simulateComparison(
   return {
     mode,
     realEstateNetProfit,
+    realEstateNetProfitReal,
     capitalMarketNetProfit,
+    capitalMarketNetProfitReal,
     winner,
+    winnerReal,
     profitGap,
+    profitGapReal,
     breakEvenStockReturn,
+    breakEvenStockReturnReal,
     flipSalePriceDropPercent,
+    flipSalePriceDropPercentReal,
     realEstateOutOfPocket: reSummary.totalOutOfPocket,
     capitalMarketOutOfPocket,
     realEstateExitValue: reSummary.cashFromSale,
     capitalMarketExitValue,
     realEstateIrr: reSummary.annualizedIrrPercent,
     capitalMarketIrr,
-    realEstateTax: reSummary.capitalGainsTax,
+    realEstateTax:
+      reSummary.capitalGainsTax + reSummary.deductions.purchaseTax + reSummary.totalRentalTaxPaid,
+    realEstateTotalExpensesAndTaxes: reSummary.deductions.totalAllExpensesAndTaxes,
     capitalMarketTax,
+    capitalMarketManagementFeeDrag,
+    capitalMarketTradingFees,
+    capitalMarketTotalDeductions,
     timeline,
     sensitivityMatrix,
     appreciationRates,
     stockReturnRates,
   };
+}
+
+/**
+ * Backwards-compatible wrapper with original argument order.
+ */
+export function simulateComparison(
+  reInputs: RealEstateInputs,
+  reSummary: RealEstateSummary,
+  invInputs: InvestmentInputs,
+  invSummary: InvestmentSummary,
+  mode: ComparisonMode,
+  globalSettings: GlobalSimulationSettings = {
+    showRealValues: invInputs.showRealValues,
+    annualInflation: invInputs.annualInflation,
+  }
+): ComparisonSummary {
+  return calculateComparison(reSummary, invSummary, reInputs, invInputs, mode, globalSettings);
 }

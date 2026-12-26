@@ -11,8 +11,9 @@ import {
   Tooltip,
   ReferenceLine,
 } from 'recharts';
-import { Landmark, HelpCircle, Info, Plus, Trash2, Sparkles } from 'lucide-react';
+import { Landmark, HelpCircle, Info, Plus, Trash2, Sparkles, AlertTriangle, RotateCcw } from 'lucide-react';
 import {
+  DEFAULT_INVESTMENT_INPUTS,
   DepositStepUpRule,
   InvestmentInputs,
   InvestmentSummary,
@@ -20,10 +21,12 @@ import {
   RiskProfileId,
   TaxTrack,
 } from '../types/simulator';
-import { formatCompactILS, formatILS, formatPercent } from '../utils/formatters';
+import { ISRAELI_CAPITAL_GAINS_TAX } from '../config/israeliBenchmarks';
+import { deflateToToday, formatCompactILS, formatILS, formatPercent } from '../utils/formatters';
 import { SliderInput } from './SliderInput';
 import { AccordionSection } from './AccordionSection';
 import { MethodologyDrawer } from './MethodologyDrawer';
+import { DeductionReceiptLine, NetProfitDisclaimer } from './NetProfitDisclaimer';
 
 interface InvestmentTabProps {
   inputs: InvestmentInputs;
@@ -63,8 +66,31 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
     onChange(next);
   };
 
+  const resetTaxAndFeeDefaults = () => {
+    const presetFee =
+      activePreset && activePreset.id !== 'custom'
+        ? activePreset.managementFee
+        : DEFAULT_INVESTMENT_INPUTS.annualManagementFee;
+    const presetVol =
+      activePreset && activePreset.id !== 'custom'
+        ? activePreset.volatility
+        : DEFAULT_INVESTMENT_INPUTS.volatilityRange;
+    const presetTax = activePreset?.defaultTaxTrack ?? DEFAULT_INVESTMENT_INPUTS.taxTrack;
+    onChange({
+      ...inputs,
+      taxTrack: presetTax,
+      customTaxRateEnabled: false,
+      customTaxRatePercent: 25,
+      customTaxIsReal: true,
+      annualManagementFee: presetFee,
+      tradingFeePercent: 0,
+      annualInflation: DEFAULT_INVESTMENT_INPUTS.annualInflation,
+      volatilityRange: presetVol,
+    });
+  };
+
   const addStepUpRule = () => {
-    const nextYear = Math.min(inputs.horizonYears, Math.max(2, stepUps.length + 2));
+    const nextYear = Math.min(inputs.horizonYears, Math.max(1, Math.min(inputs.horizonYears, stepUps.length + 2)));
     const newRule: DepositStepUpRule = {
       id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       timingType: 'year',
@@ -102,6 +128,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
         volatilityRange: preset.volatility,
         annualManagementFee: preset.managementFee,
         taxTrack: preset.defaultTaxTrack,
+        customTaxRateEnabled: false,
       });
     }
   };
@@ -113,26 +140,61 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
     ? summary.netProfitReal
     : summary.netProfitNominal;
 
-  const taxShortLabel =
-    inputs.taxTrack === 'real25'
+  const deflEnd = (val: number) =>
+    deflateToToday(val, inputs.horizonYears, inputs.annualInflation, showRealValues);
+
+  const taxShortLabel = inputs.customTaxRateEnabled
+    ? `${inputs.customTaxRatePercent}% ${inputs.customTaxIsReal ? 'ריאלי' : 'נומינלי'}`
+    : inputs.taxTrack === 'real25'
       ? '25% ריאלי'
       : inputs.taxTrack === 'nominal15'
         ? '15% נומינלי'
         : 'פטור ממס';
 
+  const deductionLines: DeductionReceiptLine[] = [
+    {
+      label: `דמי ניהול מצבירה (${inputs.annualManagementFee}% לשנה)`,
+      amount: deflEnd(summary.managementFeeDrag),
+      sublabel: `עלות מצטברת מול 0% ד"נ • ישיר ${formatILS(deflEnd(summary.managementFeesPaid))}`,
+    },
+    ...(summary.tradingFeesPaid > 0
+      ? [
+          {
+            label: `עמלות קנייה/מכירה (${inputs.tradingFeePercent || 0}%)`,
+            amount: deflEnd(summary.tradingFeeDrag),
+            sublabel: `עמלות ישירות ${formatILS(deflEnd(summary.tradingFeesPaid))}`,
+          },
+        ]
+      : []),
+    {
+      label: 'מס רווחי הון בעת פדיון',
+      amount: deflEnd(summary.estimatedTaxAtExit),
+      sublabel: summary.deductions.taxTrackLabel,
+    },
+    {
+      label: 'סה"כ דמי ניהול, עמלות ומס שנוכו',
+      amount: deflEnd(summary.deductions.totalFeeAndTaxDeductions),
+      emphasis: 'total',
+    },
+  ];
+
   const growthChartData = summary.years.map((y) => {
     const netVal = showRealValues ? y.netBalanceReal : y.netBalanceNominal;
-    const deposits = showRealValues
-      ? y.cumulativeDeposited / Math.pow(1 + inputs.annualInflation / 100, y.year)
-      : y.cumulativeDeposited;
-    const profit = Math.max(0, netVal - deposits);
+    const inflDiv = Math.pow(1 + Math.max(-99.99, inputs.annualInflation) / 100, y.year);
+    const deposits = showRealValues ? y.cumulativeDeposited / inflDiv : y.cumulativeDeposited;
+    const actualProfit = netVal - deposits;
+    const profit = Math.max(0, actualProfit);
+    const monthlyDisp = showRealValues
+      ? y.monthlyContributionAtYearEnd / inflDiv
+      : y.monthlyContributionAtYearEnd;
     return {
       year: `שנה ${y.year}`,
       yearNum: y.year,
       deposits: Math.round(deposits),
       profit: Math.round(profit),
+      actualProfit: Math.round(actualProfit),
       totalNet: Math.round(netVal),
-      monthlyAtYearEnd: Math.round(y.monthlyContributionAtYearEnd),
+      monthlyAtYearEnd: Math.round(monthlyDisp),
     };
   });
 
@@ -215,12 +277,17 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                           <span className="text-[11px] text-slate-500">החל מ:</span>
                           <select
                             value={rule.timingType}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              const nextType = e.target.value as 'year' | 'month';
+                              const maxVal =
+                                nextType === 'year'
+                                  ? Math.max(1, inputs.horizonYears)
+                                  : Math.max(1, inputs.horizonYears * 12);
                               updateStepUpRule(rule.id, {
-                                timingType: e.target.value as 'year' | 'month',
-                                timingValue: e.target.value === 'year' ? 2 : 13,
-                              })
-                            }
+                                timingType: nextType,
+                                timingValue: Math.min(maxVal, nextType === 'year' ? 2 : 13),
+                              });
+                            }}
                             className="text-[11px] font-semibold border border-slate-200 rounded-lg px-1.5 py-1 bg-slate-50"
                           >
                             <option value="year">שנה</option>
@@ -235,11 +302,15 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                                 : inputs.horizonYears * 12
                             }
                             value={rule.timingValue}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              const maxVal =
+                                rule.timingType === 'year'
+                                  ? Math.max(1, inputs.horizonYears)
+                                  : Math.max(1, inputs.horizonYears * 12);
                               updateStepUpRule(rule.id, {
-                                timingValue: Math.max(1, Number(e.target.value) || 1),
-                              })
-                            }
+                                timingValue: Math.min(maxVal, Math.max(1, Number(e.target.value) || 1)),
+                              });
+                            }}
                             className="w-14 text-[11px] font-bold text-center border border-slate-200 rounded-lg py-1 tabular-nums"
                           />
                         </div>
@@ -452,57 +523,139 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
             />
           </div>
 
-          {/* Closed Accordion: Tax, Inflation & Annual Management Fee Only */}
+          {/* Closed Accordion: Advanced Tax, Inflation, Management Fees & Trading Fees */}
           <AccordionSection
-            title="הגדרות מס, אינפלציה ודמי ניהול"
-            subtitle="מס רווחי הון, דמי ניהול מצבירה ואינפלציה"
+            title="הגדרות מס, אינפלציה, דמי ניהול ועמלות"
+            subtitle="מס רווחי הון בפדיון, דמי ניהול מצבירה, עמלות מסחר ואינפלציה"
             icon={<Landmark className="w-4 h-4" />}
             defaultOpen={false}
-            summaryPill={`${taxShortLabel} | ${inputs.annualManagementFee}% דמי ניהול`}
+            summaryPill={`${taxShortLabel} | ${inputs.annualManagementFee}% ד"נ`}
           >
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700 block">
-                מסלול מיסוי ישראלי
-              </label>
-              <div className="grid grid-cols-1 gap-1.5">
-                {(
-                  [
-                    { id: 'real25', label: 'מס רווחי הון ריאלי (25%)' },
-                    { id: 'nominal15', label: 'מס רווחי הון נומינלי (15%)' },
-                    { id: 'exempt', label: 'פטור ממס (קרן השתלמות / גמל)' },
-                  ] as { id: TaxTrack; label: string }[]
-                ).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => update('taxTrack', t.id)}
-                    className={`text-right px-3 py-2 rounded-xl border text-xs font-semibold transition-all ${
-                      inputs.taxTrack === t.id
-                        ? 'bg-indigo-50/70 border-indigo-400 text-indigo-900'
-                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-700">
+                  מסלול מיסוי ישראלי בעת פדיון
+                </label>
+                <button
+                  type="button"
+                  onClick={() => update('customTaxRateEnabled', !inputs.customTaxRateEnabled)}
+                  className={`px-2 py-0.5 text-[11px] font-semibold rounded-md border transition-colors ${
+                    inputs.customTaxRateEnabled
+                      ? 'bg-indigo-50 text-indigo-700 border-indigo-300'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {inputs.customTaxRateEnabled ? 'חזור למסלולי חוק' : 'עריכה ידנית (%)'}
+                </button>
+              </div>
+
+              {!inputs.customTaxRateEnabled ? (
+                <div className="grid grid-cols-1 gap-1.5">
+                  {(
+                    [
+                      { id: 'real25', label: 'מס רווחי הון ריאלי (25% — גמל להשקעה / ETF)' },
+                      { id: 'nominal15', label: 'מס רווחי הון נומינלי (15% — פיקדון לא צמוד)' },
+                      { id: 'exempt', label: 'פטור ממס (0% — קרן השתלמות לאחר 6 שנים)' },
+                    ] as { id: TaxTrack; label: string }[]
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => update('taxTrack', t.id)}
+                      className={`text-right px-3 py-2 rounded-xl border text-xs font-semibold transition-all ${
+                        inputs.taxTrack === t.id
+                          ? 'bg-indigo-50/70 border-indigo-400 text-indigo-900'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                  <SliderInput
+                    label="שיעור מס רווחי הון מותאם"
+                    value={inputs.customTaxRatePercent}
+                    onChange={(v) => update('customTaxRatePercent', Math.min(100, Math.max(0, v)))}
+                    min={0}
+                    max={50}
+                    step={0.5}
+                    unit="%"
+                    compact
+                  />
+                  <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-200/70 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => update('customTaxIsReal', true)}
+                      className={`py-1 text-[11px] font-semibold rounded-md ${
+                        inputs.customTaxIsReal
+                          ? 'bg-white text-indigo-700 shadow-2xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      ריאלי (מעל אינפלציה)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => update('customTaxIsReal', false)}
+                      className={`py-1 text-[11px] font-semibold rounded-md ${
+                        !inputs.customTaxIsReal
+                          ? 'bg-white text-indigo-700 shadow-2xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      נומינלי (מהשקל הראשון)
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {summary.hishtalmutShortHorizonWarning && (
+                <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 leading-relaxed">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                  <span>
+                    <strong>שים לב (ותק קרן השתלמות):</strong> פטור מלא ממס רווחי הון בקרן השתלמות
+                    דורש ותק של {ISRAELI_CAPITAL_GAINS_TAX.hishtalmutMinYearsForExemption} שנים
+                    לפחות (נבחרה תקופה של {inputs.horizonYears} שנים).
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <SliderInput
+                label="דמי ניהול שנתיים מצבירה"
+                value={inputs.annualManagementFee}
+                onChange={(v) => update('annualManagementFee', Math.min(100, Math.max(0, v)))}
+                min={0}
+                max={2}
+                step={0.05}
+                unit="%"
+                compact
+              />
+              <div className="text-[11px] text-slate-500 tabular-nums px-1">
+                עלות מצטברת מול 0% ד&quot;נ (כולל אובדן ריבית דריבית{showRealValues ? ' • ריאלי 2026' : ''}):{' '}
+                <strong className="text-slate-700">{formatILS(deflEnd(summary.managementFeeDrag))}</strong>
               </div>
             </div>
 
             <SliderInput
-              label="דמי ניהול שנתיים מצבירה"
-              value={inputs.annualManagementFee}
-              onChange={(v) => update('annualManagementFee', v)}
+              label="עמלות קנייה/מכירה (תיק מסחר עצמאי)"
+              value={inputs.tradingFeePercent ?? 0}
+              onChange={(v) => update('tradingFeePercent', Math.min(25, Math.max(0, v)))}
               min={0}
-              max={2}
+              max={1.5}
               step={0.05}
               unit="%"
               compact
+              tooltip='ברירת מחדל 0% לקופת גמל להשקעה / פוליסת חיסכון. בתיק מסחר עצמאי ניתן להזין עמלת קנייה ומכירה (למשל 0.08%–0.1%).'
             />
 
             <SliderInput
               label="אינפלציה שנתית משוערת"
               value={inputs.annualInflation}
-              onChange={(v) => update('annualInflation', v)}
+              onChange={(v) => update('annualInflation', Math.max(0, v))}
               min={0}
               max={6}
               step={0.1}
@@ -513,13 +666,24 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
             <SliderInput
               label="טווח תנודתיות לתרחישים (±)"
               value={inputs.volatilityRange}
-              onChange={(v) => update('volatilityRange', v)}
+              onChange={(v) => update('volatilityRange', Math.max(0, v))}
               min={0}
               max={8}
               step={0.25}
               unit="%"
               compact
             />
+
+            <div className="pt-2 border-t border-slate-100 flex justify-end">
+              <button
+                type="button"
+                onClick={resetTaxAndFeeDefaults}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:text-indigo-700 hover:bg-indigo-50/70 rounded-lg transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>שחזר ברירות מחדל למס ועמלות</span>
+              </button>
+            </div>
           </AccordionSection>
         </div>
 
@@ -532,15 +696,18 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="text-xs font-semibold text-slate-500">
-                  שווי תיק נטו בכיס אחרי מס ({inputs.horizonYears} שנים • {activePreset?.shortLabel})
+                  שווי תיק נטו בכיס אחרי מס ועמלות ({inputs.horizonYears} שנים • {activePreset?.shortLabel}
+                  {showRealValues ? ' • ריאלי 2026' : ''})
                 </div>
                 <div className="text-3xl sm:text-4xl font-extrabold text-indigo-700 tabular-nums tracking-tight mt-1">
                   {formatILS(displayNetFinal)}
                 </div>
                 <p className="text-xs sm:text-sm text-slate-500 mt-1.5 tabular-nums">
-                  כולל{' '}
-                  <strong className="text-emerald-700">{formatILS(displayNetProfit, true)}</strong>{' '}
-                  רווח מריבית דריבית ({formatPercent(summary.compoundingSharePercent)} מהתיק)
+                  רווח נקי אחרי כל הד&quot;נ והמיסים:{' '}
+                  <strong className={displayNetProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
+                    {formatILS(displayNetProfit, true)}
+                  </strong>{' '}
+                  ({formatPercent(summary.compoundingSharePercent)} מהתיק)
                 </p>
               </div>
               <span className="px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 tabular-nums">
@@ -550,39 +717,90 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
               </span>
             </div>
 
-            {summary.increaseImpact.hasIncreases && (
-              <div className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200/80 text-xs text-emerald-900 tabular-nums">
-                <Sparkles className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <NetProfitDisclaimer
+              testId="tab2-net-disclaimer"
+              summaryLine={`כולל ניכוי ${formatILS(deflEnd(summary.managementFeeDrag))} דמי ניהול מצטברים${
+                summary.tradingFeesPaid > 0
+                  ? `, ${formatILS(deflEnd(summary.tradingFeeDrag))} עמלות מסחר`
+                  : ''
+              } ו-${formatILS(deflEnd(summary.estimatedTaxAtExit))} מס רווחי הון בפדיון (${taxShortLabel}).`}
+              lines={deductionLines}
+              confirmationText="כל דמי הניהול, עמלות המסחר (אם הוזנו) ומס רווחי ההון לפי החוק בעת פדיון כבר נוכו מהרווח הנקי ומשווי התיק הסופי המוצגים למעלה."
+            />
+
+            {summary.hishtalmutShortHorizonWarning && (
+              <div className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <span>
-                  הגדלת ההפקדות הוסיפה{' '}
-                  <strong>{formatILS(summary.increaseImpact.extraDeposited)}</strong> להפקדות
-                  והניבה עוד <strong>{formatILS(summary.increaseImpact.extraNetProfit)}</strong> רווח
-                  נקי (סה&quot;כ תוספת של{' '}
-                  <strong>{formatILS(summary.increaseImpact.totalExtraWealth)}</strong> בתיק).
+                  <strong>הערת נזילות קרן השתלמות:</strong> משיכה פטורה ממס דורשת ותק של 6 שנים
+                  לפחות (האופק הנבחר הוא {inputs.horizonYears} שנים).
                 </span>
               </div>
             )}
+
+            {summary.increaseImpact.hasIncreases && (() => {
+              const isStepDown = summary.increaseImpact.extraDeposited < 0;
+              const extraDepDisp = deflEnd(Math.abs(summary.increaseImpact.extraDeposited));
+              const extraProfDisp = deflEnd(Math.abs(summary.increaseImpact.extraNetProfit));
+              const extraWealthDisp = deflEnd(Math.abs(summary.increaseImpact.totalExtraWealth));
+              return (
+                <div
+                  className={`flex items-start gap-2 px-3.5 py-2.5 rounded-xl border text-xs tabular-nums ${
+                    isStepDown
+                      ? 'bg-amber-50/80 border-amber-200/80 text-amber-900'
+                      : 'bg-emerald-50/80 border-emerald-200/80 text-emerald-900'
+                  }`}
+                >
+                  <Sparkles
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      isStepDown ? 'text-amber-600' : 'text-emerald-600'
+                    }`}
+                  />
+                  <span>
+                    {isStepDown ? (
+                      <>
+                        הפחתת ההפקדות הקטינה את ההפקדות ב-<strong>{formatILS(extraDepDisp)}</strong>{' '}
+                        ואת הרווח הנקי ב-<strong>{formatILS(extraProfDisp)}</strong> (פחות{' '}
+                        <strong>{formatILS(extraWealthDisp)}</strong> בשווי התיק).
+                      </>
+                    ) : (
+                      <>
+                        הגדלת ההפקדות הוסיפה <strong>{formatILS(extraDepDisp)}</strong> להפקדות
+                        והניבה עוד <strong>{formatILS(extraProfDisp)}</strong> רווח נקי (סה&quot;כ
+                        תוספת של <strong>{formatILS(extraWealthDisp)}</strong> בתיק).
+                      </>
+                    )}
+                  </span>
+                </div>
+              );
+            })()}
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
-            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <div className="text-xs text-slate-500 font-medium">סה&quot;כ הפקדות</div>
-              <div className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums mt-1">
-                {formatILS(summary.totalDeposited)}
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+            <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="text-[11px] sm:text-xs text-slate-500 font-medium">
+                {showRealValues ? 'סה"כ הפקדות (ריאלי)' : 'סה"כ הפקדות'}
+              </div>
+              <div className="text-sm sm:text-xl font-extrabold text-slate-900 tabular-nums whitespace-nowrap mt-1">
+                {formatILS(deflEnd(summary.totalDeposited))}
               </div>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <div className="text-xs text-slate-500 font-medium">רווח ריבית דריבית</div>
-              <div className="text-lg sm:text-xl font-extrabold text-emerald-700 tabular-nums mt-1">
+            <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="text-[11px] sm:text-xs text-slate-500 font-medium">רווח נקי אחרי מס</div>
+              <div
+                className={`text-sm sm:text-xl font-extrabold tabular-nums whitespace-nowrap mt-1 ${
+                  displayNetProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                }`}
+              >
                 {formatILS(displayNetProfit, true)}
               </div>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <div className="text-xs text-slate-500 font-medium">מס ועמלות</div>
-              <div className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums mt-1">
-                {formatILS(summary.estimatedTaxAtExit + summary.totalFeesPaid)}
+            <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="text-[11px] sm:text-xs text-slate-500 font-medium">מס ועלות ד&quot;נ</div>
+              <div className="text-sm sm:text-xl font-extrabold text-slate-900 tabular-nums whitespace-nowrap mt-1">
+                {formatILS(deflEnd(summary.deductions.totalFeeAndTaxDeductions))}
               </div>
             </div>
           </div>
@@ -669,8 +887,12 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                             </div>
                             <div className="flex justify-between gap-4">
                               <span className="text-slate-500">רווח נטו:</span>
-                              <span className="font-semibold text-emerald-700">
-                                {formatILS(d.profit, true)}
+                              <span
+                                className={`font-semibold ${
+                                  d.actualProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                                }`}
+                              >
+                                {formatILS(d.actualProfit, true)}
                               </span>
                             </div>
                             <div className="flex justify-between gap-4 pt-1 border-t border-slate-100">
@@ -794,8 +1016,14 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
             )}
 
             {chartView === 'table' && (
-              <div className="overflow-x-auto max-h-96 overflow-y-auto">
-                <table className="w-full text-xs text-right border-collapse tabular-nums whitespace-nowrap">
+              <div className="space-y-2">
+                {(inputs.tradingFeePercent || 0) > 0 && (
+                  <p className="text-[11px] text-slate-500">
+                    עמודת &quot;נטו (נומינלי)&quot; כוללת גם ניכוי עמלת מכירה בפדיון ({inputs.tradingFeePercent}%), בנוסף למס המשוער ולדמי הניהול.
+                  </p>
+                )}
+                <div className="overflow-x-auto max-h-96 overflow-y-auto">
+                  <table className="w-full text-xs text-right border-collapse tabular-nums whitespace-nowrap">
                   <thead className="sticky top-0 bg-slate-50">
                     <tr className="text-slate-600 border-b border-slate-200">
                       <th className="py-2.5 px-2.5 font-bold">שנה</th>
@@ -832,7 +1060,8 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                  </table>
+                </div>
               </div>
             )}
           </div>

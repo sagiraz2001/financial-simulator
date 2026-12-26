@@ -1,13 +1,10 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { CheckCircle2, AlertCircle } from 'lucide-react';
 import { ActiveTab } from './types/simulator';
-import { useSimulatorStorage } from './hooks/useSimulatorStorage';
-import { simulateHoldVsSell, simulateRealEstate } from './utils/mortgageEngine';
-import { simulateInvestment } from './utils/investmentEngine';
-import { simulateComparison } from './utils/comparisonEngine';
+import { useFinancialSimulation } from './hooks/useFinancialSimulation';
 import { exportSimulationToExcel } from './utils/exportExcel';
 import { exportReportToPdf } from './utils/exportPdf';
-import { deflateToToday, formatILS } from './utils/formatters';
+import { formatILS } from './utils/formatters';
 import { Header } from './components/Header';
 import { RealEstateTab } from './components/RealEstateTab';
 import { InvestmentTab } from './components/InvestmentTab';
@@ -23,14 +20,22 @@ interface ToastState {
 export const App: React.FC = () => {
   const {
     state,
-    setState,
+    realEstateResult: reSummary,
+    capitalMarketResult: invSummary,
+    holdVsSellResult: holdSummary,
+    comparisonResult: comparison,
+    investmentInputsSynced,
     scenarios,
     activeScenarioName,
+    updateRealEstate,
+    updateInvestment,
+    setComparisonMode,
+    setShowRealValues,
     saveScenario,
     loadScenario,
     deleteScenario,
     resetToDefaults,
-  } = useSimulatorStorage();
+  } = useFinancialSimulation();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('realEstate');
   const [isExportingExcel, setIsExportingExcel] = useState(false);
@@ -46,28 +51,6 @@ export const App: React.FC = () => {
       setToast((prev) => (prev?.message === message ? null : prev));
     }, 3500);
   };
-
-  const reSummary = useMemo(() => simulateRealEstate(state.realEstate), [state.realEstate]);
-  const invInputsSynced = useMemo(
-    () => ({ ...state.investment, showRealValues: state.showRealValues }),
-    [state.investment, state.showRealValues]
-  );
-  const invSummary = useMemo(() => simulateInvestment(invInputsSynced), [invInputsSynced]);
-  const holdSummary = useMemo(
-    () => simulateHoldVsSell(state.realEstate, reSummary, invInputsSynced),
-    [state.realEstate, reSummary, invInputsSynced]
-  );
-  const comparison = useMemo(
-    () =>
-      simulateComparison(
-        state.realEstate,
-        reSummary,
-        invInputsSynced,
-        invSummary,
-        state.comparisonMode
-      ),
-    [state.realEstate, reSummary, invInputsSynced, invSummary, state.comparisonMode]
-  );
 
   const handleExportExcel = async () => {
     setIsExportingExcel(true);
@@ -107,17 +90,12 @@ export const App: React.FC = () => {
     chartsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const reNetForMobile = deflateToToday(
-    reSummary.netProfit,
-    reSummary.totalYears,
-    state.investment.annualInflation,
-    state.showRealValues
-  );
+  const reNetForMobile = state.showRealValues ? reSummary.netProfitReal : reSummary.netProfit;
 
   const mobileBarProps =
     activeTab === 'realEstate'
       ? {
-          primaryLabel: state.showRealValues ? 'רווח נקי (ריאלי)' : 'רווח נקי צפוי',
+          primaryLabel: state.showRealValues ? 'רווח נקי סופי (ריאלי)' : 'רווח נקי סופי',
           primaryValue: formatILS(reNetForMobile, true),
           primaryPositive: reNetForMobile >= 0,
           secondaryLabel: 'החזר חודשי מלא',
@@ -132,7 +110,7 @@ export const App: React.FC = () => {
                 : invSummary.netFinalBalanceNominal
             ),
             primaryPositive: true,
-            secondaryLabel: 'רווח ריבית דריבית',
+            secondaryLabel: 'רווח נקי אחרי מס',
             secondaryValue: formatILS(
               state.showRealValues ? invSummary.netProfitReal : invSummary.netProfitNominal,
               true
@@ -146,13 +124,7 @@ export const App: React.FC = () => {
         activeTab={activeTab}
         onTabChange={setActiveTab}
         showRealValues={state.showRealValues}
-        onToggleRealValues={(showRealValues) =>
-          setState((prev) => ({
-            ...prev,
-            showRealValues,
-            investment: { ...prev.investment, showRealValues },
-          }))
-        }
+        onToggleRealValues={setShowRealValues}
         annualInflation={state.investment.annualInflation}
         scenarios={scenarios}
         activeScenarioName={activeScenarioName}
@@ -185,19 +157,19 @@ export const App: React.FC = () => {
             inputs={state.realEstate}
             summary={reSummary}
             holdSummary={holdSummary}
-            invInputs={invInputsSynced}
+            invInputs={investmentInputsSynced}
             showRealValues={state.showRealValues}
-            onChange={(realEstate) => setState((prev) => ({ ...prev, realEstate }))}
+            onChange={updateRealEstate}
             chartsSectionRef={chartsSectionRef}
           />
         )}
 
         {activeTab === 'investment' && (
           <InvestmentTab
-            inputs={invInputsSynced}
+            inputs={investmentInputsSynced}
             summary={invSummary}
             showRealValues={state.showRealValues}
-            onChange={(investment) => setState((prev) => ({ ...prev, investment }))}
+            onChange={updateInvestment}
             chartsSectionRef={chartsSectionRef}
           />
         )}
@@ -205,19 +177,15 @@ export const App: React.FC = () => {
         {activeTab === 'comparison' && (
           <ComparisonTab
             mode={state.comparisonMode}
-            onModeChange={(comparisonMode) =>
-              setState((prev) => ({ ...prev, comparisonMode }))
-            }
+            onModeChange={setComparisonMode}
             comparison={comparison}
             reSummary={reSummary}
+            invSummary={invSummary}
             showRealValues={state.showRealValues}
             annualInflation={state.investment.annualInflation}
             investmentHorizonYears={state.investment.horizonYears}
             onSyncInvestmentHorizon={(years) => {
-              setState((prev) => ({
-                ...prev,
-                investment: { ...prev.investment, horizonYears: years },
-              }));
+              updateInvestment({ ...investmentInputsSynced, horizonYears: years });
               showToast('success', `תקופת שוק ההון הותאמה ל-${years} שנים`);
             }}
           />

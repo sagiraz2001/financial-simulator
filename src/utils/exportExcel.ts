@@ -126,17 +126,8 @@ export async function exportSimulationToExcel(
   const defl = (val: number, yrs = reSummary.totalYears) =>
     deflateToToday(val, yrs, state.investment.annualInflation, state.showRealValues);
 
-  const taxLabel =
-    state.investment.taxTrack === 'real25'
-      ? 'מס רווחי הון ריאלי (25%)'
-      : state.investment.taxTrack === 'nominal15'
-        ? 'מס רווחי הון נומינלי (15%)'
-        : 'פטור ממס (0%)';
-
   const riskLabel =
     RISK_PROFILES.find((p) => p.id === state.investment.riskProfile)?.label ?? 'מותאם אישית';
-
-  const effectiveAncillary = reSummary.effectiveAncillaryCosts;
 
   const lotteryLabel = formatHebrewMonthYear(state.realEstate.lotteryDate, false);
   const drawdownLabel = formatHebrewMonthYear(reSummary.firstDrawdownDateYM, false);
@@ -161,10 +152,21 @@ export async function exportSimulationToExcel(
   const h1 = ws1.addRow(['מדד השוואה (סיכום להחלטה)', 'נדל"ן (דירה בהנחה)', 'שוק ההון', 'הערות / פער']);
   styleHeaderRow(h1);
 
+  const reNetSSOT = state.showRealValues
+    ? comparison.realEstateNetProfitReal
+    : comparison.realEstateNetProfit;
+  const cmNetSSOT = state.showRealValues
+    ? comparison.capitalMarketNetProfitReal
+    : comparison.capitalMarketNetProfit;
+  const gapSSOT = state.showRealValues ? comparison.profitGapReal : comparison.profitGap;
+  const winnerSSOT = state.showRealValues ? comparison.winnerReal : comparison.winner;
+  const cmYears =
+    comparison.mode === 'mirror' ? reSummary.totalYears : state.investment.horizonYears;
+
   const winnerText =
-    comparison.winner === 'realEstate'
+    winnerSSOT === 'realEstate'
       ? 'נדל"ן מנצח'
-      : comparison.winner === 'capitalMarket'
+      : winnerSSOT === 'capitalMarket'
         ? 'שוק ההון מנצח'
         : 'תיקו';
 
@@ -177,27 +179,17 @@ export async function exportSimulationToExcel(
 
   const kpiRows: [string, number | string, number | string, string, string?][] = [
     [
-      'רווח נקי כולל אחרי מס',
-      Math.round(defl(comparison.realEstateNetProfit)),
-      Math.round(
-        defl(
-          comparison.capitalMarketNetProfit,
-          comparison.mode === 'mirror' ? reSummary.totalYears : state.investment.horizonYears
-        )
-      ),
-      `${winnerText} בפער של ${Math.round(defl(comparison.profitGap)).toLocaleString('he-IL')} ₪`,
+      'רווח נקי סופי (כולל ניכוי מלא של כל ההוצאות והמיסים)',
+      Math.round(reNetSSOT),
+      Math.round(cmNetSSOT),
+      `${winnerText} בפער של ${Math.round(gapSSOT).toLocaleString('he-IL')} ₪ (SSOT תואם 100%)`,
       CURRENCY_FMT,
     ],
     [
       'שווי נטו / מזומן ביד ביציאה',
       Math.round(defl(comparison.realEstateExitValue)),
-      Math.round(
-        defl(
-          comparison.capitalMarketExitValue,
-          comparison.mode === 'mirror' ? reSummary.totalYears : state.investment.horizonYears
-        )
-      ),
-      'לאחר סילוק משכנתא, גישור ומסים',
+      Math.round(defl(comparison.capitalMarketExitValue, cmYears)),
+      'לאחר סילוק משכנתא, גישור, ד"נ ומיסים',
       CURRENCY_FMT,
     ],
     [
@@ -205,6 +197,13 @@ export async function exportSimulationToExcel(
       Math.round(comparison.realEstateOutOfPocket),
       Math.round(comparison.capitalMarketOutOfPocket),
       comparison.mode === 'mirror' ? 'זהה בשני המסלולים' : 'לפי הגדרת כל טאב',
+      CURRENCY_FMT,
+    ],
+    [
+      'סה"כ הוצאות, ריביות, ד"נ ומיסים שנוכו',
+      Math.round(defl(comparison.realEstateTotalExpensesAndTaxes)),
+      Math.round(defl(comparison.capitalMarketTotalDeductions, cmYears)),
+      'כבר נוכו במלואם מהרווח הנקי המוצג למעלה',
       CURRENCY_FMT,
     ],
     [
@@ -281,8 +280,8 @@ export async function exportSimulationToExcel(
     ['מועד מכירה חוקי / יעד', reSummary.exitDateLabel, undefined, 'אופק השקעה (שנים)', state.investment.horizonYears, undefined],
     ['מחיר חוזה / שווי שוק', `${state.realEstate.contractPrice.toLocaleString('he-IL')} / ${state.realEstate.marketValue.toLocaleString('he-IL')} ₪`, undefined, 'פרופיל סיכון', riskLabel, undefined],
     ['משכנתא אפקטיבית (כולל כרית)', reSummary.effectiveMortgageAmount, CURRENCY_FMT, 'תשואה שנתית צפויה', state.investment.expectedAnnualReturn / 100, PERCENT_FMT],
-    ['כרית מזומן נזילה', state.realEstate.cashCushion, CURRENCY_FMT, 'דמי ניהול מצבירה', state.investment.annualManagementFee / 100, PERCENT_FMT],
-    ['הכנסה בפועל / מוכרת לבנק', `${state.realEstate.netIncome.toLocaleString('he-IL')} / ${reSummary.effectiveBankIncome.toLocaleString('he-IL')} ₪`, undefined, 'מסלול מיסוי', taxLabel, undefined],
+    ['כרית מזומן נזילה', state.realEstate.cashCushion, CURRENCY_FMT, 'דמי ניהול מצבירה / עמלות מסחר', `${state.investment.annualManagementFee}% / ${state.investment.tradingFeePercent ?? 0}%`, undefined],
+    ['הכנסה בפועל / מוכרת לבנק', `${state.realEstate.netIncome.toLocaleString('he-IL')} / ${reSummary.effectiveBankIncome.toLocaleString('he-IL')} ₪`, undefined, 'מסלול מיסוי בפדיון', invSummary.deductions.taxTrackLabel, undefined],
     ['ריבית שנתית / מסלול גרייס', `${state.realEstate.annualInterestRate}% (${graceLabel})`, undefined, 'אינפלציה שנתית משוערת', state.investment.annualInflation / 100, PERCENT_FMT],
   ];
 
@@ -305,34 +304,44 @@ export async function exportSimulationToExcel(
 
   styleBanner(
     ws2,
-    'ניתוח עסקת הנדל"ן והמשכנתא — לוח תזרים חודשי מלא',
-    `תרחיש: ${scenarioName} | זכייה: ${lotteryLabel} | משיכה ראשונה: ${drawdownLabel} | מכירה: ${reSummary.exitDateLabel}`,
+    'ניתוח עסקת הנדל"ן והמשכנתא — לוח תזרים חודשי מלא (רווח נקי סופי אחרי כל ההוצאות והמיסים)',
+    `תרחיש: ${scenarioName} | זכייה: ${lotteryLabel} | משיכה ראשונה: ${drawdownLabel} | מכירה: ${reSummary.exitDateLabel} | ${modeDisplayLabel}`,
     13
   );
 
   ws2.addRow([]);
-  const hAcc = ws2.addRow(['סיכום מאזן העסקה', 'סכום / ערך']);
+  const hAcc = ws2.addRow(['סיכום מאזן העסקה (ללא ספירה כפולה)', 'סכום / ערך']);
   styleHeaderRow(hAcc);
 
+  const d = reSummary.deductions;
   const accRows: [string, number, string][] = [
     ['מחיר מכירה צפוי', Math.round(reSummary.expectedSalePrice), CURRENCY_FMT],
     ['יתרת משכנתא לסילוק במכירה', -Math.round(reSummary.remainingBalanceAtExit), CURRENCY_FMT],
-    ['עלויות מכירה ומס שבח', -Math.round(state.realEstate.sellingCosts + reSummary.capitalGainsTax), CURRENCY_FMT],
+    ['יתרת גישור 45 יום לסילוק במכירה', -Math.round(reSummary.remainingGapDebtAtExit), CURRENCY_FMT],
+    ['עלויות מכירה ומס שבח', -Math.round(d.sellingCosts + d.capitalGainsTax), CURRENCY_FMT],
     ['מזומן נקי ביד במכירה', Math.round(reSummary.cashFromSale), CURRENCY_FMT],
-    ['הון עצמי נטו מהכיס (לאחר כרית)', -Math.round(reSummary.effectiveInitialEquity), CURRENCY_FMT],
-    ['עלויות נלוות (מדד, עו"ד, מזגנים)', -Math.round(effectiveAncillary), CURRENCY_FMT],
+    ['הון עצמי ששולם (כולל עלויות חתימה 45 יום)', -Math.round(reSummary.equityUsedUpfront), CURRENCY_FMT],
+    ['נלוות מסירה והמשך (מדד, תשתיות, בדק בית, אבזור)', -Math.round(reSummary.laterAncillaryCosts), CURRENCY_FMT],
     ['תשלומי משכנתא וביטוח בבנייה', -Math.round(reSummary.totalConstructionMortgagePaid + reSummary.totalConstructionInsurance), CURRENCY_FMT],
-    ['פער שכירות מצטבר בהשכרה', Math.round(reSummary.totalRentalNetGap), CURRENCY_FMT],
-    ['רווח נקי כולל', Math.round(reSummary.netProfit), CURRENCY_FMT],
+    ['תשלומי הלוואת גישור (אם נבחרה)', -Math.round(reSummary.totalGapLoanPaymentsMade), CURRENCY_FMT],
+    ['פער שכירות מצטבר (אחרי בלת"מ ומס שכירות)', Math.round(reSummary.totalRentalNetGap), CURRENCY_FMT],
+    ['רווח נקי סופי (נומינלי — אחרי כל ההוצאות והמיסים)', Math.round(reSummary.netProfit), CURRENCY_FMT],
+    ['רווח נקי סופי (בכוח קנייה 2026 — ריאלי)', Math.round(reSummary.netProfitReal), CURRENCY_FMT],
+    ['פירוט נלוות: מס רכישה (2026)', Math.round(d.purchaseTax), CURRENCY_FMT],
+    ['פירוט נלוות: עו"ד קונה + עו"ד קבלן', Math.round(d.buyerLawyerCost + d.contractorLawyerCost), CURRENCY_FMT],
+    ['פירוט נלוות: יועץ משכנתאות + בנק/שמאי/נוטריון/טאבו', Math.round(d.mortgageAdvisorCost + d.bankAppraisalNotaryCost), CURRENCY_FMT],
+    ['פירוט נלוות: תשתיות + בדק בית + אבזור להשכרה', Math.round(d.utilitiesConnectionCost + d.homeInspectionCost + d.rentalFitOutCost), CURRENCY_FMT],
+    ['פירוט נלוות: מדד תשומות הבנייה', Math.round(d.madadCost), CURRENCY_FMT],
+    ['פירוט שוטף: מס הכנסה על שכירות (מצטבר)', Math.round(d.totalRentalIncomeTax), CURRENCY_FMT],
     ['מחיר איזון לרווח 0 ₪', Math.round(reSummary.breakEvenSalePrice), CURRENCY_FMT],
     ['מרווח ביטחון (הצפת שכונה)', reSummary.safetyMarginPercent / 100, PERCENT_FMT],
   ];
 
   accRows.forEach((r, idx) => {
     const row = ws2.addRow([r[0], r[1]]);
-    const isTotal = idx === 8;
-    styleDataCell(row.getCell(1), idx % 2 === 1, undefined, isTotal || idx === 3);
-    styleDataCell(row.getCell(2), idx % 2 === 1, r[2], isTotal || idx === 3);
+    const isTotal = idx === 10 || idx === 11;
+    styleDataCell(row.getCell(1), idx % 2 === 1, undefined, isTotal || idx === 4);
+    styleDataCell(row.getCell(2), idx % 2 === 1, r[2], isTotal || idx === 4);
     if (isTotal) {
       row.getCell(1).fill = TOTAL_FILL;
       row.getCell(2).fill = TOTAL_FILL;
@@ -376,6 +385,7 @@ export async function exportSimulationToExcel(
   }
 
   // Hold vs. Sell Summary Table (Exit vs 10y/15y/20y/30y)
+  const constYears = reSummary.effectiveConstructionMonths / 12;
   const hHold = ws2.addRow([
     'אופק החזקה',
     'שנה',
@@ -388,15 +398,16 @@ export async function exportSimulationToExcel(
   ]);
   styleHeaderRow(hHold);
   holdSummary.rows.forEach((hr, idx) => {
+    const yrsFromStart = hr.yearsFromHandover + constYears;
     const r = ws2.addRow([
       hr.label,
       hr.calendarYear,
-      Math.round(hr.propertyValue),
-      Math.round(hr.remainingMortgage),
-      Math.round(hr.monthlyRentAtHorizon),
-      Math.round(hr.monthlyNetCashFlowAtHorizon),
-      Math.round(hr.cumulativeHoldNetProfit),
-      Math.round(hr.sellAndInvestNetProfit),
+      Math.round(defl(hr.propertyValue, yrsFromStart)),
+      Math.round(defl(hr.remainingMortgage, yrsFromStart)),
+      Math.round(defl(hr.monthlyRentAtHorizon, yrsFromStart)),
+      Math.round(defl(hr.monthlyNetCashFlowAtHorizon, yrsFromStart)),
+      Math.round(defl(hr.cumulativeHoldNetProfit, yrsFromStart)),
+      Math.round(defl(hr.sellAndInvestNetProfit, yrsFromStart)),
     ]);
     r.eachCell((cell, colNum) => {
       styleDataCell(cell, idx % 2 === 1, colNum >= 3 ? CURRENCY_FMT : undefined, colNum === 1);
@@ -413,7 +424,8 @@ export async function exportSimulationToExcel(
     'תשלום קרן',
     'סה"כ החזר משכנתא',
     'ביטוח משכנתא',
-    'שכירות נטו מהנכס',
+    'תשלום הלוואת גישור',
+    'שכירות נטו (אחרי מס)',
     'הכנסת משק בית',
     'הוצאות משק בית',
     'תזרים חודשי פנוי',
@@ -431,6 +443,7 @@ export async function exportSimulationToExcel(
       Math.round(m.principalPaid),
       Math.round(m.mortgagePayment),
       Math.round(m.insurancePaid),
+      Math.round(m.gapLoanPayment),
       Math.round(m.effectiveRent),
       Math.round(m.householdIncome),
       Math.round(m.householdExpenses),
@@ -453,9 +466,9 @@ export async function exportSimulationToExcel(
 
   styleBanner(
     ws3,
-    'תחזית חיסכון והשקעה בשוק ההון — פירוט שנתי',
-    `מסלול: ${riskLabel} | תשואה: ${state.investment.expectedAnnualReturn}% | ד"נ: ${state.investment.annualManagementFee}% | מיסוי: ${taxLabel} | בנצ׳מרק: גמל-נט נוב׳ 2026 ובנק ישראל (3.25%, דצמ׳ 2026)`,
-    9
+    'תחזית חיסכון והשקעה בשוק ההון — פירוט שנתי (רווח נקי סופי אחרי דמי ניהול, עמלות ומס בפדיון)',
+    `מסלול: ${riskLabel} | תשואה: ${state.investment.expectedAnnualReturn}% | ד"נ: ${state.investment.annualManagementFee}% (עלות מצטברת ${Math.round(invSummary.managementFeeDrag).toLocaleString('he-IL')} ₪) | עמלות מסחר: ${state.investment.tradingFeePercent ?? 0}% | מיסוי: ${invSummary.deductions.taxTrackLabel} | ${modeDisplayLabel}`,
+    10
   );
 
   ws3.addRow([]);
@@ -468,8 +481,8 @@ export async function exportSimulationToExcel(
     'מס משוער ביציאה',
     'יתרה נטו (נומינלי)',
     'כוח קנייה ריאלי',
-    'תרחיש פסימי (נטו)',
-    'תרחיש אופטימי (נטו)',
+    state.showRealValues ? 'תרחיש פסימי (ריאלי)' : 'תרחיש פסימי (נטו)',
+    state.showRealValues ? 'תרחיש אופטימי (ריאלי)' : 'תרחיש אופטימי (נטו)',
   ]);
   styleHeaderRow(hInv);
 
@@ -483,8 +496,8 @@ export async function exportSimulationToExcel(
       Math.round(y.estimatedTaxAtExit),
       Math.round(y.netBalanceNominal),
       Math.round(y.netBalanceReal),
-      Math.round(y.pessimisticNetNominal),
-      Math.round(y.optimisticNetNominal),
+      Math.round(state.showRealValues ? y.pessimisticNetReal : y.pessimisticNetNominal),
+      Math.round(state.showRealValues ? y.optimisticNetReal : y.optimisticNetNominal),
     ]);
     const isLast = idx === invSummary.years.length - 1;
     row.eachCell((cell, colNum) => {
@@ -505,7 +518,7 @@ export async function exportSimulationToExcel(
   styleBanner(
     ws4,
     'השוואה ראש-בראש — ציר זמן ומטריצת רגישות (3×3)',
-    `תרחיש: ${scenarioName} | תאריך הפקה: ${dateHebrew}`,
+    `תרחיש: ${scenarioName} | מצב: ${modeDisplayLabel} | תאריך הפקה: ${dateHebrew}`,
     6
   );
 
@@ -520,8 +533,10 @@ export async function exportSimulationToExcel(
     const row = ws4.addRow([
       `${comparison.appreciationRates[rIdx]}% עלייה שנתית`,
       ...matRow.map((c) => {
-        const w = c.winner === 'realEstate' ? 'דירה' : c.winner === 'capitalMarket' ? 'שוק ההון' : 'תיקו';
-        return `${w} (+${Math.round(Math.abs(c.difference)).toLocaleString('he-IL')} ₪)`;
+        const wKey = state.showRealValues ? c.winnerReal : c.winner;
+        const diffCell = state.showRealValues ? c.differenceReal : c.difference;
+        const w = wKey === 'realEstate' ? 'דירה' : wKey === 'capitalMarket' ? 'שוק ההון' : 'תיקו';
+        return `${w} (+${Math.round(Math.abs(diffCell)).toLocaleString('he-IL')} ₪)`;
       }),
     ]);
     row.eachCell((cell, colNum) => {
@@ -533,20 +548,23 @@ export async function exportSimulationToExcel(
   const hTime = ws4.addRow([
     'חודש',
     'תאריך',
-    'רווח נקי נדל"ן',
-    'רווח נקי שוק ההון',
+    state.showRealValues ? 'רווח נקי נדל"ן (ריאלי)' : 'רווח נקי נדל"ן',
+    state.showRealValues ? 'רווח נקי שוק ההון (ריאלי)' : 'רווח נקי שוק ההון',
     'פער (נדל"ן פחות שוק ההון)',
     'מוביל',
   ]);
   styleHeaderRow(hTime);
 
   comparison.timeline.forEach((pt, idx) => {
-    const diff = pt.realEstateNetProfit - pt.capitalMarketNetProfit;
+    const yrs = pt.month / 12;
+    const reVal = Math.round(defl(pt.realEstateNetProfit, Math.min(yrs, reSummary.totalYears)));
+    const cmVal = Math.round(defl(pt.capitalMarketNetProfit, Math.min(yrs, cmYears)));
+    const diff = reVal - cmVal;
     const row = ws4.addRow([
       pt.month,
       pt.yearLabel,
-      pt.realEstateNetProfit,
-      pt.capitalMarketNetProfit,
+      reVal,
+      cmVal,
       diff,
       diff > 100 ? 'נדל"ן' : diff < -100 ? 'שוק ההון' : 'תיקו',
     ]);

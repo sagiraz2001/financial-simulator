@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import {
   DEFAULT_SIMULATOR_STATE,
+  InvestmentInputs,
+  RealEstateInputs,
   RISK_PROFILES,
   RiskProfileId,
   SavedScenario,
   SimulatorState,
 } from '../types/simulator';
 
-const STATE_STORAGE_KEY = 'dira_simulator_state_v1';
+const STATE_STORAGE_KEY = 'dira_simulator_state_v2';
+const LEGACY_STATE_STORAGE_KEY = 'dira_simulator_state_v1';
 const SCENARIOS_STORAGE_KEY = 'dira_simulator_scenarios_v1';
 
 const VALID_RISK_IDS = new Set<string>(RISK_PROFILES.map((p) => p.id));
@@ -23,38 +26,37 @@ function migrateRiskProfile(id: unknown): RiskProfileId {
   return DEFAULT_SIMULATOR_STATE.investment.riskProfile;
 }
 
-function mergeWithDefaults(parsed: Partial<SimulatorState> | null): SimulatorState {
+export function mergeWithDefaults(parsed: Partial<SimulatorState> | null): SimulatorState {
   if (!parsed || typeof parsed !== 'object') return DEFAULT_SIMULATOR_STATE;
+  const re: Partial<RealEstateInputs> = parsed.realEstate ?? {};
+  const inv: Partial<InvestmentInputs> = parsed.investment ?? {};
   return {
     realEstate: {
       ...DEFAULT_SIMULATOR_STATE.realEstate,
-      ...(parsed.realEstate ?? {}),
+      ...re,
       contractMilestones:
-        Array.isArray(parsed.realEstate?.contractMilestones) &&
-        parsed.realEstate.contractMilestones.length > 0
-          ? parsed.realEstate.contractMilestones
+        Array.isArray(re.contractMilestones) && re.contractMilestones.length > 0
+          ? re.contractMilestones
           : DEFAULT_SIMULATOR_STATE.realEstate.contractMilestones,
       expenses: {
         ...DEFAULT_SIMULATOR_STATE.realEstate.expenses,
-        ...(parsed.realEstate?.expenses ?? {}),
+        ...(re.expenses ?? {}),
       },
       ancillaryBreakdown: {
         ...DEFAULT_SIMULATOR_STATE.realEstate.ancillaryBreakdown,
-        ...(parsed.realEstate?.ancillaryBreakdown ?? {}),
+        ...(re.ancillaryBreakdown ?? {}),
       },
     },
     investment: {
       ...DEFAULT_SIMULATOR_STATE.investment,
-      ...(parsed.investment ?? {}),
-      depositStepUps: Array.isArray(parsed.investment?.depositStepUps)
-        ? parsed.investment.depositStepUps
-        : [],
-      riskProfile: migrateRiskProfile(parsed.investment?.riskProfile),
+      ...inv,
+      depositStepUps: Array.isArray(inv.depositStepUps) ? inv.depositStepUps : [],
+      riskProfile: migrateRiskProfile(inv.riskProfile),
     },
     comparisonMode: parsed.comparisonMode ?? DEFAULT_SIMULATOR_STATE.comparisonMode,
     showRealValues:
       parsed.showRealValues ??
-      parsed.investment?.showRealValues ??
+      inv.showRealValues ??
       DEFAULT_SIMULATOR_STATE.showRealValues,
   };
 }
@@ -62,9 +64,13 @@ function mergeWithDefaults(parsed: Partial<SimulatorState> | null): SimulatorSta
 export function useSimulatorStorage() {
   const [state, setState] = useState<SimulatorState>(() => {
     try {
-      const raw = localStorage.getItem(STATE_STORAGE_KEY);
-      if (raw) {
-        return mergeWithDefaults(JSON.parse(raw));
+      const rawV2 = localStorage.getItem(STATE_STORAGE_KEY);
+      if (rawV2) {
+        return mergeWithDefaults(JSON.parse(rawV2));
+      }
+      const rawLegacy = localStorage.getItem(LEGACY_STATE_STORAGE_KEY);
+      if (rawLegacy) {
+        return mergeWithDefaults(JSON.parse(rawLegacy));
       }
     } catch {
       // ignore storage errors

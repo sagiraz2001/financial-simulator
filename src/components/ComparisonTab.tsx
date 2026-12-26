@@ -18,14 +18,21 @@ import {
   AlertTriangle,
   ArrowLeftRight,
 } from 'lucide-react';
-import { ComparisonMode, ComparisonSummary, RealEstateSummary } from '../types/simulator';
+import {
+  ComparisonMode,
+  ComparisonSummary,
+  InvestmentSummary,
+  RealEstateSummary,
+} from '../types/simulator';
 import { deflateToToday, formatCompactILS, formatILS, formatPercent } from '../utils/formatters';
+import { DeductionReceiptLine, NetProfitDisclaimer } from './NetProfitDisclaimer';
 
 interface ComparisonTabProps {
   mode: ComparisonMode;
   onModeChange: (mode: ComparisonMode) => void;
   comparison: ComparisonSummary;
   reSummary: RealEstateSummary;
+  invSummary: InvestmentSummary;
   showRealValues: boolean;
   annualInflation: number;
   investmentHorizonYears: number;
@@ -39,6 +46,7 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
   onModeChange,
   comparison,
   reSummary,
+  invSummary,
   showRealValues,
   annualInflation,
   investmentHorizonYears,
@@ -53,18 +61,44 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
   const defl = (amount: number, years = reSummary.totalYears) =>
     deflateToToday(amount, years, annualInflation, showRealValues);
 
-  const reNetDisplay = defl(comparison.realEstateNetProfit);
-  const cmNetDisplay = defl(
-    comparison.capitalMarketNetProfit,
-    mode === 'mirror' ? reSummary.totalYears : investmentHorizonYears
-  );
-  const gapDisplay = Math.abs(reNetDisplay - cmNetDisplay);
-  const displayWinner =
-    reNetDisplay > cmNetDisplay + 100
-      ? 'realEstate'
-      : cmNetDisplay > reNetDisplay + 100
-        ? 'capitalMarket'
-        : 'tie';
+  // Strict SSOT: read directly from comparisonResult (0 ILS diff with Tab 1 & Tab 2!)
+  const reNetDisplay = showRealValues
+    ? comparison.realEstateNetProfitReal
+    : comparison.realEstateNetProfit;
+  const cmNetDisplay = showRealValues
+    ? comparison.capitalMarketNetProfitReal
+    : comparison.capitalMarketNetProfit;
+  const gapDisplay = showRealValues ? comparison.profitGapReal : comparison.profitGap;
+  const displayWinner = showRealValues ? comparison.winnerReal : comparison.winner;
+
+  const cmYears = mode === 'mirror' ? reSummary.totalYears : investmentHorizonYears;
+
+  const tab3DisclaimerLines: DeductionReceiptLine[] = [
+    {
+      label: 'נדל"ן — הוצאות רכישה, מדד, ריביות, ביטוח, מכירה ומיסים (מטאב 1)',
+      amount: defl(comparison.realEstateTotalExpensesAndTaxes),
+      sublabel: `כולל מס רכישה ${formatILS(defl(reSummary.deductions.purchaseTax))}, מדד ${formatILS(defl(reSummary.deductions.madadCost))}, מס שכירות ${formatILS(defl(reSummary.deductions.totalRentalIncomeTax))} ומכירה ${formatILS(defl(reSummary.deductions.sellingCosts))}`,
+    },
+    {
+      label: `שוק ההון — דמי ניהול מצטברים, עמלות ומס רווחי הון בפדיון (${mode === 'mirror' ? 'מצב שקל מול שקל' : 'מטאב 2'})`,
+      amount: defl(comparison.capitalMarketTotalDeductions, cmYears),
+      sublabel: `ד"נ ${formatILS(defl(comparison.capitalMarketManagementFeeDrag, cmYears))}${
+        comparison.capitalMarketTradingFees > 0
+          ? ` + עמלות ${formatILS(defl(comparison.capitalMarketTradingFees, cmYears))}`
+          : ''
+      } + מס ${formatILS(defl(comparison.capitalMarketTax, cmYears))} (${invSummary.deductions.taxTrackLabel})`,
+    },
+    {
+      label: 'רווח נקי סופי נדל"ן (תואם 100% לטאב 1)',
+      valueText: formatILS(reNetDisplay, true),
+      emphasis: 'subtle',
+    },
+    {
+      label: `רווח נקי סופי שוק ההון (${mode === 'mirror' ? 'מול אותם תזרימים נטו' : 'תואם 100% לטאב 2'})`,
+      valueText: formatILS(cmNetDisplay, true),
+      emphasis: 'subtle',
+    },
+  ];
 
   const winnerLabel =
     displayWinner === 'realEstate'
@@ -78,10 +112,12 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
 
   const timelineData = comparison.timeline.map((pt) => {
     const yrs = pt.month / 12;
+    const reYrs = Math.min(yrs, reSummary.totalYears);
+    const cmYrs = Math.min(yrs, cmYears);
     return {
       ...pt,
-      realEstateNetProfit: Math.round(defl(pt.realEstateNetProfit, yrs)),
-      capitalMarketNetProfit: Math.round(defl(pt.capitalMarketNetProfit, yrs)),
+      realEstateNetProfit: Math.round(defl(pt.realEstateNetProfit, reYrs)),
+      capitalMarketNetProfit: Math.round(defl(pt.capitalMarketNetProfit, cmYrs)),
     };
   });
 
@@ -94,15 +130,10 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
     {
       metric: `שווי נטו ביד ביציאה${showRealValues ? ' (ריאלי 2026)' : ''}`,
       re: formatILS(defl(comparison.realEstateExitValue)),
-      cm: formatILS(
-        defl(
-          comparison.capitalMarketExitValue,
-          mode === 'mirror' ? reSummary.totalYears : investmentHorizonYears
-        )
-      ),
+      cm: formatILS(defl(comparison.capitalMarketExitValue, cmYears)),
     },
     {
-      metric: `רווח נקי כולל אחרי מס${showRealValues ? ' (ריאלי 2026)' : ''}`,
+      metric: `רווח נקי סופי אחרי כל ההוצאות והמיסים${showRealValues ? ' (ריאלי 2026)' : ''}`,
       re: formatILS(reNetDisplay, true),
       cm: formatILS(cmNetDisplay, true),
       highlight: true,
@@ -113,14 +144,9 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
       cm: formatPercent(comparison.capitalMarketIrr),
     },
     {
-      metric: 'מס משוער ביציאה',
+      metric: 'מיסים משוערים (רכישה/שכירות/שבח מול רווחי הון)',
       re: formatILS(defl(comparison.realEstateTax)),
-      cm: formatILS(
-        defl(
-          comparison.capitalMarketTax,
-          mode === 'mirror' ? reSummary.totalYears : investmentHorizonYears
-        )
-      ),
+      cm: formatILS(defl(comparison.capitalMarketTax, cmYears)),
     },
     {
       metric: 'נזילות',
@@ -144,35 +170,50 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
             <h2 className="text-base font-extrabold text-slate-900">סיכום להחלטה</h2>
           </div>
           <span className="text-[11px] font-semibold text-slate-500">
-            {showRealValues ? 'ערכים בכוח הקנייה של 2026 (ריאלי)' : 'ערכים נומינליים אחרי מס'}
+            {showRealValues ? 'ערכים בכוח הקנייה של 2026 (ריאלי)' : 'ערכים נומינליים אחרי כל ההוצאות והמיסים'}
           </span>
         </div>
 
         <div className="divide-y divide-slate-100">
           {/* Pillar 1: The Bottom Line */}
-          <div className="p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-1">
-              <div className="text-xs font-bold text-indigo-600">1. השורה התחתונה</div>
-              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">
-                {winnerLabel} ב-{formatILS(gapDisplay)}
+          <div className="p-5 sm:px-6 space-y-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-xs font-bold text-indigo-600">1. השורה התחתונה</div>
+                <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">
+                  {winnerLabel} ב-{formatILS(gapDisplay)}
+                </div>
+                <p className="text-xs text-slate-500 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="whitespace-nowrap">
+                    רווח נקי דירה: <strong className="text-slate-800">{formatILS(reNetDisplay, true)}</strong>
+                  </span>
+                  <span className="text-slate-300" aria-hidden="true">•</span>
+                  <span className="whitespace-nowrap">
+                    רווח נקי שוק ההון: <strong className="text-slate-800">{formatILS(cmNetDisplay, true)}</strong>
+                  </span>
+                </p>
               </div>
-              <p className="text-xs text-slate-500 tabular-nums">
-                רווח נקי דירה: <strong className="text-slate-800">{formatILS(reNetDisplay, true)}</strong>
-                {'  •  '}
-                רווח נקי שוק ההון: <strong className="text-slate-800">{formatILS(cmNetDisplay, true)}</strong>
-              </p>
+              <span
+                className={`inline-flex items-center self-start sm:self-center px-3 py-1 rounded-full text-xs font-bold ${
+                  displayWinner === 'realEstate'
+                    ? 'bg-indigo-50 text-indigo-700'
+                    : displayWinner === 'capitalMarket'
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                {mode === 'mirror' ? 'השוואה הוגנת שקל מול שקל' : 'השוואה חופשית'}
+              </span>
             </div>
-            <span
-              className={`inline-flex items-center self-start sm:self-center px-3 py-1 rounded-full text-xs font-bold ${
-                displayWinner === 'realEstate'
-                  ? 'bg-indigo-50 text-indigo-700'
-                  : displayWinner === 'capitalMarket'
-                    ? 'bg-emerald-50 text-emerald-700'
-                    : 'bg-slate-100 text-slate-700'
-              }`}
-            >
-              {mode === 'mirror' ? 'השוואה הוגנת שקל מול שקל' : 'השוואה חופשית'}
-            </span>
+
+            <NetProfitDisclaimer
+              testId="tab3-net-disclaimer"
+              summaryLine={`שני הצדדים משוקללים נטו אחרי כל ההוצאות והמיסים מטאב 1 וטאב 2${
+                showRealValues ? ' (בכוח קנייה 2026)' : ' (נומינלי)'
+              }.`}
+              lines={tab3DisclaimerLines}
+              confirmationText="ההשוואה נשענת על מקור אמת יחיד (SSOT): כל שינוי בטאב 1, בטאב 2 או במצב נומינלי/ריאלי מתעדכן כאן מיידית ללא ספירה כפולה."
+            />
           </div>
 
           {/* Pillar 2: The Survival Test */}
@@ -235,38 +276,44 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
               <ArrowLeftRight className="w-3.5 h-3.5 text-indigo-600" />
               <span>3. נקודת ההיפוך</span>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs text-slate-700 tabular-nums">
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
-                {comparison.breakEvenStockReturn !== null ? (
-                  <>
-                    שוק ההון צריך תשואה שנתית של{' '}
-                    <strong className="text-indigo-700">
-                      {formatPercent(comparison.breakEvenStockReturn)}
-                    </strong>{' '}
-                    (נומינלי) כדי לעקוף את הדירה.
-                  </>
-                ) : (
-                  <span>נקודת האיזון נמצאת מחוץ לטווח התשואות הסטנדרטי.</span>
-                )}
-              </div>
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
-                {comparison.flipSalePriceDropPercent > 0 ? (
-                  <>
-                    הדירה במערבא סופגת עד{' '}
-                    <strong className="text-emerald-700">
-                      {formatPercent(comparison.flipSalePriceDropPercent)}-
-                    </strong>{' '}
-                    ירידה במחיר המכירה לפני שההכרעה מתהפכת (ועד{' '}
-                    <strong>{formatPercent(reSummary.safetyMarginPercent)}-</strong> לפני שהרווח מתאפס).
-                  </>
-                ) : (
-                  <>
-                    כרגע שוק ההון מוביל; הדירה סופגת עד{' '}
-                    <strong>{formatPercent(reSummary.safetyMarginPercent)}-</strong> ירידה לפני שהרווח מתאפס.
-                  </>
-                )}
-              </div>
-            </div>
+            {(() => {
+              const beStock = showRealValues
+                ? comparison.breakEvenStockReturnReal
+                : comparison.breakEvenStockReturn;
+              const flipDrop = showRealValues
+                ? comparison.flipSalePriceDropPercentReal
+                : comparison.flipSalePriceDropPercent;
+              return (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs text-slate-700 tabular-nums">
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
+                    {beStock !== null ? (
+                      <>
+                        שוק ההון צריך תשואה שנתית של{' '}
+                        <strong className="text-indigo-700">{formatPercent(beStock)}</strong>{' '}
+                        (נומינלי) כדי לעקוף את הדירה.
+                      </>
+                    ) : (
+                      <span>נקודת האיזון נמצאת מחוץ לטווח התשואות הסטנדרטי.</span>
+                    )}
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
+                    {flipDrop > 0 ? (
+                      <>
+                        הדירה במערבא סופגת עד{' '}
+                        <strong className="text-emerald-700">{formatPercent(flipDrop)}-</strong>{' '}
+                        ירידה במחיר המכירה לפני שההכרעה מתהפכת (ועד{' '}
+                        <strong>{formatPercent(reSummary.safetyMarginPercent)}-</strong> לפני שהרווח מתאפס).
+                      </>
+                    ) : (
+                      <>
+                        כרגע שוק ההון מוביל; הדירה סופגת עד{' '}
+                        <strong>{formatPercent(reSummary.safetyMarginPercent)}-</strong> ירידה לפני שהרווח מתאפס.
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>
@@ -546,9 +593,10 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                       {comparison.appreciationRates[rIdx]}% עלייה
                     </td>
                     {row.map((cell, cIdx) => {
-                      const diffVal = defl(cell.difference);
-                      const isRe = diffVal > 500;
-                      const isCm = diffVal < -500;
+                      const diffVal = showRealValues ? cell.differenceReal : cell.difference;
+                      const cellWinner = showRealValues ? cell.winnerReal : cell.winner;
+                      const isRe = cellWinner === 'realEstate';
+                      const isCm = cellWinner === 'capitalMarket';
                       const isCenter = rIdx === 1 && cIdx === 1;
                       return (
                         <td

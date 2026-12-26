@@ -1,0 +1,148 @@
+import { useMemo } from 'react';
+import {
+  ComparisonMode,
+  ComparisonSummary,
+  GlobalSimulationSettings,
+  HoldVsSellSummary,
+  InvestmentInputs,
+  InvestmentSummary,
+  RealEstateInputs,
+  RealEstateSummary,
+} from '../types/simulator';
+import { calculateHoldVsSell, calculateRealEstate } from '../utils/mortgageEngine';
+import { calculateCapitalMarket } from '../utils/investmentEngine';
+import { calculateComparison } from '../utils/comparisonEngine';
+import { useSimulatorStorage } from './useSimulatorStorage';
+
+export interface FinancialSimulationStore {
+  state: ReturnType<typeof useSimulatorStorage>['state'];
+  setState: ReturnType<typeof useSimulatorStorage>['setState'];
+  globalSettings: GlobalSimulationSettings;
+  realEstateResult: RealEstateSummary;
+  capitalMarketResult: InvestmentSummary;
+  holdVsSellResult: HoldVsSellSummary;
+  comparisonResult: ComparisonSummary;
+  investmentInputsSynced: InvestmentInputs;
+  scenarios: ReturnType<typeof useSimulatorStorage>['scenarios'];
+  activeScenarioName: string;
+  updateRealEstate: (updated: RealEstateInputs) => void;
+  updateInvestment: (updated: InvestmentInputs) => void;
+  setComparisonMode: (mode: ComparisonMode) => void;
+  setShowRealValues: (showRealValues: boolean) => void;
+  saveScenario: (name: string) => void;
+  loadScenario: (id: string) => void;
+  deleteScenario: (id: string) => void;
+  resetToDefaults: () => void;
+}
+
+/**
+ * Single Source of Truth (SSOT) Simulation Store / Hook.
+ * Holds canonical inputs and computes memoized results ONCE for Tab 1, Tab 2, Tab 3,
+ * live disclaimers, Excel (.xlsx), and PDF (.pdf) exports — guaranteeing ZERO duplicated math
+ * and ZERO mismatches across the entire application.
+ */
+export function useFinancialSimulation(): FinancialSimulationStore {
+  const storage = useSimulatorStorage();
+  const { state, setState } = storage;
+
+  const globalSettings = useMemo<GlobalSimulationSettings>(
+    () => ({
+      showRealValues: state.showRealValues,
+      annualInflation: state.investment.annualInflation,
+    }),
+    [state.showRealValues, state.investment.annualInflation]
+  );
+
+  const investmentInputsSynced = useMemo<InvestmentInputs>(
+    () => ({
+      ...state.investment,
+      showRealValues: state.showRealValues,
+    }),
+    [state.investment, state.showRealValues]
+  );
+
+  const realEstateResult = useMemo<RealEstateSummary>(
+    () => calculateRealEstate(state.realEstate, globalSettings),
+    [state.realEstate, globalSettings]
+  );
+
+  const capitalMarketResult = useMemo<InvestmentSummary>(
+    () => calculateCapitalMarket(investmentInputsSynced, globalSettings),
+    [investmentInputsSynced, globalSettings]
+  );
+
+  const holdVsSellResult = useMemo<HoldVsSellSummary>(
+    () =>
+      calculateHoldVsSell(
+        state.realEstate,
+        realEstateResult,
+        investmentInputsSynced,
+        globalSettings
+      ),
+    [state.realEstate, realEstateResult, investmentInputsSynced, globalSettings]
+  );
+
+  const comparisonResult = useMemo<ComparisonSummary>(
+    () =>
+      calculateComparison(
+        realEstateResult,
+        capitalMarketResult,
+        state.realEstate,
+        investmentInputsSynced,
+        state.comparisonMode,
+        globalSettings
+      ),
+    [
+      realEstateResult,
+      capitalMarketResult,
+      state.realEstate,
+      investmentInputsSynced,
+      state.comparisonMode,
+      globalSettings,
+    ]
+  );
+
+  const updateRealEstate = (realEstate: RealEstateInputs) => {
+    setState((prev) => ({ ...prev, realEstate }));
+  };
+
+  const updateInvestment = (investment: InvestmentInputs) => {
+    setState((prev) => ({
+      ...prev,
+      investment: { ...investment, showRealValues: prev.showRealValues },
+    }));
+  };
+
+  const setComparisonMode = (comparisonMode: ComparisonMode) => {
+    setState((prev) => ({ ...prev, comparisonMode }));
+  };
+
+  const setShowRealValues = (showRealValues: boolean) => {
+    setState((prev) => ({
+      ...prev,
+      showRealValues,
+      investment: { ...prev.investment, showRealValues },
+    }));
+  };
+
+  return {
+    state,
+    setState,
+    globalSettings,
+    realEstateResult,
+    capitalMarketResult,
+    holdVsSellResult,
+    comparisonResult,
+    investmentInputsSynced,
+    scenarios: storage.scenarios,
+    activeScenarioName: storage.activeScenarioName,
+    updateRealEstate,
+    updateInvestment,
+    setComparisonMode,
+    setShowRealValues,
+    saveScenario: storage.saveScenario,
+    loadScenario: storage.loadScenario,
+    deleteScenario: storage.deleteScenario,
+    resetToDefaults: storage.resetToDefaults,
+  };
+}

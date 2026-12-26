@@ -21,9 +21,12 @@ import {
   ShieldCheck,
   ChevronDown,
   ShieldAlert,
+  RotateCcw,
 } from 'lucide-react';
 import {
+  BuyerLawyerMode,
   ContractMilestone,
+  DEFAULT_REAL_ESTATE_EXPENSE_FIELDS,
   GapFundingMode,
   GraceMode,
   HoldVsSellSummary,
@@ -31,6 +34,7 @@ import {
   RealEstateInputs,
   RealEstateSummary,
 } from '../types/simulator';
+import { ISRAELI_MACRO, ISRAELI_RENTAL_TAX_2026 } from '../config/israeliBenchmarks';
 import {
   deflateToToday,
   formatCompactILS,
@@ -43,6 +47,7 @@ import { AccordionSection } from './AccordionSection';
 import { MethodologyDrawer } from './MethodologyDrawer';
 import { MaaravaProfileDrawer } from './MaaravaProfileDrawer';
 import { HoldVsSellView } from './HoldVsSellView';
+import { DeductionReceiptLine, NetProfitDisclaimer } from './NetProfitDisclaimer';
 
 interface RealEstateTabProps {
   inputs: RealEstateInputs;
@@ -103,20 +108,10 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
     });
   };
 
-  const updateAncillaryPart = (
-    key: keyof RealEstateInputs['ancillaryBreakdown'],
-    val: number
-  ) => {
-    const nextBreakdown = { ...inputs.ancillaryBreakdown, [key]: val };
-    const total =
-      nextBreakdown.indexCost +
-      nextBreakdown.legalAdvisorCost +
-      nextBreakdown.acEquipmentCost;
+  const resetExpenseDefaults = () => {
     onChange({
       ...inputs,
-      useAncillaryBreakdown: true,
-      ancillaryBreakdown: nextBreakdown,
-      ancillaryCosts: total,
+      ...DEFAULT_REAL_ESTATE_EXPENSE_FIELDS,
     });
   };
 
@@ -235,10 +230,11 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
       : undefined;
   const exitDateTick = summary.rows[summary.rows.length - 1]?.dateLabel;
 
+  const minDispDisplay = defl(summary.minDisposableCashFlow, summary.minDisposableMonth / 12);
   const cashFlowTakeaway =
     summary.negativeCashFlowMonthsCount === 0
-      ? `התזרים החודשי נשאר חיובי לכל אורך הבנייה וההשכרה (שפל של ${formatILS(summary.minDisposableCashFlow, true)} ב-${summary.minDisposableDateLabel}).`
-      : `אזהרה: ${summary.negativeCashFlowMonthsCount} חודשים בתזרים שלילי (שיא גירעון ${formatILS(summary.minDisposableCashFlow, true)} ב-${summary.minDisposableDateLabel}).`;
+      ? `התזרים החודשי נשאר חיובי לכל אורך הבנייה וההשכרה (שפל של ${formatILS(minDispDisplay, true)} ב-${summary.minDisposableDateLabel}).`
+      : `אזהרה: ${summary.negativeCashFlowMonthsCount} חודשים בתזרים שלילי (שיא גירעון ${formatILS(minDispDisplay, true)} ב-${summary.minDisposableDateLabel}).`;
 
   const breakdownData = [
     { name: 'מכירה', value: Math.round(defl(summary.expectedSalePrice)), color: '#4F46E5' },
@@ -247,31 +243,33 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
       value: -Math.round(defl(summary.remainingBalanceAtExit + summary.remainingGapDebtAtExit)),
       color: '#64748B',
     },
-    { name: 'הון עצמי', value: -Math.round(summary.effectiveInitialEquity), color: '#94A3B8' },
+    { name: 'הון עצמי', value: -Math.round(defl(summary.equityUsedUpfront)), color: '#94A3B8' },
     {
       name: 'בנייה וגישור',
       value: -Math.round(
-        summary.totalConstructionMortgagePaid +
-          summary.totalConstructionInsurance +
-          summary.totalGapLoanPaymentsMade
+        defl(
+          summary.totalConstructionMortgagePaid +
+            summary.totalConstructionInsurance +
+            summary.totalGapLoanPaymentsMade
+        )
       ),
       color: '#F59E0B',
     },
     {
-      name: 'השכרה',
-      value: Math.round(summary.totalRentalNetGap),
+      name: 'השכרה נטו',
+      value: Math.round(defl(summary.totalRentalNetGap)),
       color: summary.totalRentalNetGap >= 0 ? '#10B981' : '#FB7185',
     },
     {
       name: 'נלוות ומכירה',
       value: -Math.round(
-        summary.laterAncillaryCosts + inputs.sellingCosts + summary.capitalGainsTax
+        defl(summary.laterAncillaryCosts + inputs.sellingCosts + summary.capitalGainsTax)
       ),
       color: '#F43F5E',
     },
     {
       name: 'רווח נקי',
-      value: Math.round(defl(summary.netProfit)),
+      value: Math.round(showRealValues ? summary.netProfitReal : summary.netProfit),
       color: summary.netProfit >= 0 ? '#059669' : '#E11D48',
     },
   ];
@@ -290,9 +288,76 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
   ];
 
   const belowBreakEven = summary.expectedSalePrice < summary.breakEvenSalePrice;
-  const displayNetProfit = defl(summary.netProfit);
+  const displayNetProfit = showRealValues ? summary.netProfitReal : summary.netProfit;
   const displayCashFromSale = defl(summary.cashFromSale);
   const displayBreakEven = defl(summary.breakEvenSalePrice);
+
+  const d = summary.deductions;
+  const reDeductionLines: DeductionReceiptLine[] = [
+    {
+      label: 'מס רכישה (2026)',
+      amount: d.purchaseTax,
+      sublabel: inputs.purchaseTaxAuto
+        ? inputs.isSingleHome
+          ? 'דירה יחידה — פטור עד 1,978,745 ₪'
+          : 'דירה נוספת — 8% מהשקל הראשון'
+        : 'עריכה ידנית',
+    },
+    {
+      label: 'עו"ד קונה + עו"ד קבלן',
+      amount: d.buyerLawyerCost + d.contractorLawyerCost,
+      sublabel: `קונה ${formatILS(d.buyerLawyerCost)} + קבלן ${formatILS(d.contractorLawyerCost)}`,
+    },
+    {
+      label: 'יועץ משכנתאות, שמאי, נוטריון ורישום',
+      amount: d.mortgageAdvisorCost + d.bankAppraisalNotaryCost,
+      sublabel: `יועץ ${formatILS(d.mortgageAdvisorCost)} + בנק/שמאי/טאבו ${formatILS(d.bankAppraisalNotaryCost)}`,
+    },
+    {
+      label: 'תשתיות ומונים + בדק בית לפני מסירה',
+      amount: d.utilitiesConnectionCost + d.homeInspectionCost,
+      sublabel: `תשתיות ${formatILS(d.utilitiesConnectionCost)} + בדק בית ${formatILS(d.homeInspectionCost)}`,
+    },
+    {
+      label: 'אבזור בסיסי להשכרה (מזגנים, רשתות, תאורה, מקלחונים)',
+      amount: d.rentalFitOutCost,
+    },
+    {
+      label: 'מדד תשומות הבנייה',
+      amount: d.madadCost,
+      sublabel: inputs.autoCalculateMadad
+        ? `0% על 20% הראשונים • 50% על 80% הנותרים`
+        : 'עריכה ידנית',
+    },
+    {
+      label: 'ריביות בנייה ומשכנתא + ביטוחי חיים ומבנה',
+      amount: d.totalMortgageInterest + d.totalMortgageInsurance,
+      sublabel: `ריבית בנייה ${formatILS(d.totalConstructionInterest)} • ריבית השכרה ${formatILS(d.totalRentalMortgageInterest)} • ביטוחים ${formatILS(d.totalMortgageInsurance)}`,
+    },
+    ...(d.totalGapLoanInterest > 0
+      ? [
+          {
+            label: 'ריבית הלוואת גישור (פער 45 יום)',
+            amount: d.totalGapLoanInterest,
+          },
+        ]
+      : []),
+    {
+      label: 'בלת"מ/תחזוקה ומס שכירות',
+      amount: d.totalRentalVacancyAndMaintenance + d.totalRentalIncomeTax,
+      sublabel: `בלת"מ/אכלוס ${formatILS(d.totalRentalVacancyAndMaintenance)} + מס שכירות ${formatILS(d.totalRentalIncomeTax)}`,
+    },
+    {
+      label: 'עלויות מכירה ומס שבח',
+      amount: d.sellingCosts + d.capitalGainsTax,
+      sublabel: `מכירה ${formatILS(d.sellingCosts)} + מס שבח ${formatILS(d.capitalGainsTax)}`,
+    },
+    {
+      label: 'סה"כ הוצאות, ריביות ומיסים שנוכו',
+      amount: d.totalAllExpensesAndTaxes,
+      emphasis: 'total',
+    },
+  ];
 
   return (
     <div className="space-y-6">
@@ -429,7 +494,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                         </label>
                         <input
                           type="number"
-                          min={1}
+                          min={0}
                           max={12}
                           step={0.25}
                           value={inputs.gapLoanInterestRate}
@@ -573,9 +638,18 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
 
               {inputs.cashCushion > 0 && (
                 <p className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2 border border-slate-200/70 tabular-nums">
-                  תוספת של ~<strong>{formatILS(summary.cushionMonthlyPaymentDelta)}</strong> בחודש
-                  להחזר המלא, תמורת <strong>{formatILS(inputs.cashCushion)}</strong> נזילים ביד ביום
-                  החתימה.
+                  {summary.cushionMonthlyPaymentDelta > 0 ? (
+                    <>
+                      תוספת של ~<strong>{formatILS(summary.cushionMonthlyPaymentDelta)}</strong> בחודש
+                      להחזר המשכנתא, תמורת <strong>{formatILS(inputs.cashCushion)}</strong> נזילים
+                      ביד ביום החתימה.
+                    </>
+                  ) : (
+                    <>
+                      שמירת <strong>{formatILS(inputs.cashCushion)}</strong> ככרית מזומן מגדילה את
+                      פער ה-45 יום (המשכנתא נשארת בתקרת 80% מהחוזה).
+                    </>
+                  )}
                 </p>
               )}
 
@@ -758,9 +832,16 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
             />
 
             {summary.rentTaxWarning && (
-              <div className="flex items-start gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
-                <Info className="w-4 h-4 shrink-0 mt-0.5 text-indigo-600" />
-                <span>שכירות מעל 5,650 ₪ עשויה להיות חייבת במס שכירות.</span>
+              <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50/75 border border-amber-200/80 text-xs text-amber-900 tabular-nums">
+                <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                <span>
+                  שכירות מעל תקרת הפטור 2026 ({formatILS(ISRAELI_RENTAL_TAX_2026.monthlyExemptionCeiling)}/חודש)
+                  {inputs.autoRentalTax === false
+                    ? ` — הוגדר עוקף מס שכירות ידני של ${formatILS(inputs.manualMonthlyRentalTax || 0)}/חודש (סה"כ ${formatILS(summary.totalRentalTaxPaid)}).`
+                    : summary.totalRentalTaxPaid > 0
+                      ? ` — נוכה אוטומטית מס שכירות ממוצע של ${formatILS(summary.monthlyRentalTaxAverage)}/חודש (סה"כ ${formatILS(summary.totalRentalTaxPaid)}, לפי המסלול המשתלם בין 10% לפטור חלקי).`
+                      : ' — לאחר ניכוי מקדם הבלת"מ/אכלוס השכירות בפועל נותרת מתחת לתקרת הפטור (0 ₪ מס).'}
+                </span>
               </div>
             )}
 
@@ -781,7 +862,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     אפקט אכלוס המוני (שנתיים ראשונות במערבא)
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    שכירות מופחתת זמנית ב-24 החודשים הראשונים + חודש ריק נוסף בשנה א׳
+                    שכירות מופחתת זמנית ב-24 החודשים הראשונים + חודשים ריקים נוספים בשנה א׳
                   </div>
                 </div>
                 <button
@@ -809,6 +890,16 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     max={35}
                     step={1}
                     unit="%"
+                    compact
+                  />
+                  <SliderInput
+                    label="חודשים ריקים נוספים בשנה הראשונה"
+                    value={inputs.handoverSoftnessExtraVacantMonths}
+                    onChange={(v) => update('handoverSoftnessExtraVacantMonths', v)}
+                    min={0}
+                    max={6}
+                    step={1}
+                    unit="חודשים"
                     compact
                   />
                   <p className="text-[11px] text-amber-800 font-semibold tabular-nums">
@@ -979,146 +1070,492 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
             />
           </AccordionSection>
 
-          {/* Accordion 4 (CLOSED by default): Madad, Ancillary, Signing Fees & Selling Costs */}
+          {/* Accordion 4 (CLOSED by default): Complete Itemized Purchase, Handover, Tax & Exit Costs */}
           <AccordionSection
-            title="עלויות נלוות, מדד תשומות ועלויות מכירה"
-            subtitle="מדד חוזי, עלויות חתימה, תיווך ומס שבח"
+            title="פירוט הוצאות נלוות ורכישה"
+            subtitle="מס רכישה, עו״ד, תשתיות, בדק בית, אבזור, מדד, מס שכירות ומכירה"
             icon={<SlidersHorizontal className="w-4 h-4" />}
             defaultOpen={false}
             summaryPill={`נלוות ${formatCompactILS(summary.effectiveAncillaryCosts)} • מכירה ${formatCompactILS(inputs.sellingCosts)}`}
           >
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+            {/* Group A: Upfront Purchase & Signing Fees (counted ONCE in 45-day cash requirement) */}
+            <div className="p-3.5 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-3.5">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
                 <div>
-                  <div className="text-xs font-bold text-slate-800">
-                    חשב מדד תשומות אוטומטית לפי לוח התשלומים בחוזה
-                  </div>
-                  <div className="text-[11px] text-indigo-700 font-medium tabular-nums mt-0.5">
-                    מדד משוער: {formatILS(summary.totalAutoMadad)} (0% ל-2.2.1/2.2.2 • 50% ל-2.2.3–2.2.8)
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => update('autoCalculateMadad', !inputs.autoCalculateMadad)}
-                  className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 ${
-                    inputs.autoCalculateMadad ? 'bg-indigo-600' : 'bg-slate-300'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                      inputs.autoCalculateMadad ? '-translate-x-4.5' : '-translate-x-1'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {inputs.autoCalculateMadad && (
-                <SliderInput
-                  label="קצב עליית מדד תשומות הבנייה שנתי משוער"
-                  value={inputs.annualMadadRate}
-                  onChange={(v) => update('annualMadadRate', v)}
-                  min={0}
-                  max={6}
-                  step={0.25}
-                  unit="%"
-                  compact
-                />
-              )}
-            </div>
-
-            <SliderInput
-              label="עלויות יום חתימה (חלק מהנלוות — עו&quot;ד, יועץ, שמאות)"
-              value={inputs.signingDayFees}
-              onChange={(v) => update('signingDayFees', Math.max(0, v))}
-              min={0}
-              max={60_000}
-              step={2_500}
-              unit="₪"
-              compact
-              tooltip="סכום הנדרש במזומן סביב יום החתימה; נכלל בחישוב צוואר הבקבוק ל-45 יום (ללא ספירה כפולה)."
-            />
-
-            <SliderInput
-              label='עו"ד, יועץ משכנתא ושמאות (סה"כ)'
-              value={inputs.ancillaryBreakdown.legalAdvisorCost}
-              onChange={(v) => updateAncillaryPart('legalAdvisorCost', v)}
-              min={0}
-              max={100_000}
-              step={1_000}
-              unit="₪"
-              compact
-            />
-
-            <SliderInput
-              label="מזגנים ואבזור להשכרה"
-              value={inputs.ancillaryBreakdown.acEquipmentCost}
-              onChange={(v) => updateAncillaryPart('acEquipmentCost', v)}
-              min={0}
-              max={100_000}
-              step={1_000}
-              unit="₪"
-              compact
-            />
-
-            <SliderInput
-              label='עלויות מכירה (עו"ד, תיווך / ריענון)'
-              value={inputs.sellingCosts}
-              onChange={(v) => update('sellingCosts', v)}
-              min={0}
-              max={150_000}
-              step={5_000}
-              unit="₪"
-              tooltip='הערכה שמרנית למכירה במערבא (עו"ד מכירה ~15,000 ₪ + תיווך מקומי או ריענון קל). ניתן לאפס ל-0 ₪ אם מוכרים באופן עצמאי.'
-            />
-
-            <SliderInput
-              label="תקופת המשכנתא"
-              value={inputs.loanTermYears}
-              onChange={(v) => update('loanTermYears', v)}
-              min={10}
-              max={30}
-              step={1}
-              unit="שנים"
-              compact
-            />
-
-            <SliderInput
-              label="ביטוח משכנתא חודשי (חיים ומבנה)"
-              value={inputs.monthlyInsurance}
-              onChange={(v) => update('monthlyInsurance', v)}
-              min={0}
-              max={600}
-              step={10}
-              unit="₪"
-              compact
-            />
-
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                <div>
-                  <div className="text-xs font-bold text-slate-800">
-                    פטור ממס שבח (דירה יחידה מעל 18 ח׳)
+                  <div className="text-xs font-extrabold text-slate-800">
+                    א. הוצאות חתימה ורכישה (נכללות ב-45 יום)
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    {inputs.capitalGainsTaxExempt
-                      ? '0 ₪ מס שבח במכירה'
-                      : `מס שבח משוער: ${formatILS(summary.capitalGainsTax)}`}
+                    נספרות פעם אחת בלבד בצוואר הבקבוק ל-45 יום
                   </div>
                 </div>
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 tabular-nums shrink-0">
+                  {formatILS(summary.deductions.totalUpfrontSigningFees)}
+                </span>
               </div>
+
+              {/* 1. Purchase Tax (2026 Brackets + Single/Investor Toggle + Manual Override) */}
+              <div className="p-2.5 rounded-xl bg-white border border-slate-200/80 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">מס רכישה (מדרגות 2026)</div>
+                    <div className="text-[11px] text-indigo-700 font-semibold tabular-nums">
+                      מחושב: {formatILS(summary.deductions.purchaseTax)}
+                      {inputs.purchaseTaxAuto && inputs.isSingleHome && summary.deductions.purchaseTax === 0
+                        ? ' (פטור עד 1,978,745 ₪)'
+                        : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChange({
+                        ...inputs,
+                        purchaseTaxAuto: !inputs.purchaseTaxAuto,
+                        purchaseTaxManual: inputs.purchaseTaxAuto
+                          ? summary.deductions.purchaseTax
+                          : inputs.purchaseTaxManual,
+                      })
+                    }
+                    className={`px-2 py-0.5 text-[11px] font-semibold rounded-md border transition-colors ${
+                      !inputs.purchaseTaxAuto
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-300'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {inputs.purchaseTaxAuto ? 'עריכה ידנית' : 'חזור לאוטומטי'}
+                  </button>
+                </div>
+
+                {inputs.purchaseTaxAuto ? (
+                  <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-100 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => update('isSingleHome', true)}
+                      className={`py-1.5 px-2 text-[11px] font-semibold rounded-md transition-all ${
+                        inputs.isSingleHome
+                          ? 'bg-white text-indigo-700 shadow-2xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      דירה יחידה (0% עד 1.98M)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => update('isSingleHome', false)}
+                      className={`py-1.5 px-2 text-[11px] font-semibold rounded-md transition-all ${
+                        !inputs.isSingleHome
+                          ? 'bg-white text-indigo-700 shadow-2xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      דירה נוספת (משקיע 8%+)
+                    </button>
+                  </div>
+                ) : (
+                  <SliderInput
+                    label="מס רכישה ידני"
+                    value={inputs.purchaseTaxManual}
+                    onChange={(v) => update('purchaseTaxManual', Math.max(0, v))}
+                    min={0}
+                    max={400_000}
+                    step={1_000}
+                    unit="₪"
+                    compact
+                  />
+                )}
+              </div>
+
+              {/* 2. Buyer's Lawyer (% + 18% VAT or Fixed ILS) */}
+              <div className="p-2.5 rounded-xl bg-white border border-slate-200/80 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">עו&quot;ד קונה</div>
+                    <div className="text-[11px] text-slate-500 tabular-nums">
+                      בפועל: <strong className="text-slate-800">{formatILS(summary.deductions.buyerLawyerCost)}</strong>
+                      {inputs.buyerLawyerMode === 'percent' && inputs.buyerLawyerIncludeVat
+                        ? ` (${inputs.buyerLawyerPercent}% + ${ISRAELI_MACRO.vatRatePercent}% מע"מ)`
+                        : ''}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-0.5 p-0.5 bg-slate-100 rounded-lg">
+                    {(
+                      [
+                        { id: 'percent', label: '% + מע"מ' },
+                        { id: 'fixed', label: 'סכום ₪' },
+                      ] as { id: BuyerLawyerMode; label: string }[]
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...inputs,
+                            buyerLawyerMode: m.id,
+                            buyerLawyerFixed:
+                              m.id === 'fixed'
+                                ? summary.deductions.buyerLawyerCost
+                                : inputs.buyerLawyerFixed,
+                          })
+                        }
+                        className={`px-2 py-0.5 text-[10px] font-semibold rounded-md ${
+                          inputs.buyerLawyerMode === m.id
+                            ? 'bg-white text-indigo-700 shadow-2xs'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {inputs.buyerLawyerMode === 'percent' ? (
+                  <SliderInput
+                    label='שכר טרחת עו"ד קונה (% לפני מע"מ)'
+                    value={inputs.buyerLawyerPercent}
+                    onChange={(v) => update('buyerLawyerPercent', Math.max(0, v))}
+                    min={0}
+                    max={2}
+                    step={0.05}
+                    unit="%"
+                    compact
+                  />
+                ) : (
+                  <SliderInput
+                    label='שכר טרחת עו"ד קונה (כולל מע"מ)'
+                    value={inputs.buyerLawyerFixed}
+                    onChange={(v) => update('buyerLawyerFixed', Math.max(0, v))}
+                    min={0}
+                    max={50_000}
+                    step={500}
+                    unit="₪"
+                    compact
+                  />
+                )}
+              </div>
+
+              {/* 3. Contractor's Lawyer */}
+              <SliderInput
+                label='עו"ד קבלן (תקרת חוק המכר כולל 18% מע"מ)'
+                value={inputs.contractorLawyerCost}
+                onChange={(v) => update('contractorLawyerCost', Math.max(0, v))}
+                min={0}
+                max={15_000}
+                step={200}
+                unit="₪"
+                compact
+              />
+
+              {/* 4. Mortgage Advisor */}
+              <SliderInput
+                label="יועץ משכנתאות"
+                value={inputs.mortgageAdvisorCost}
+                onChange={(v) => update('mortgageAdvisorCost', Math.max(0, v))}
+                min={0}
+                max={20_000}
+                step={500}
+                unit="₪"
+                compact
+              />
+
+              {/* 5. Bank, Appraisal, Notary & Registration */}
+              <SliderInput
+                label="שמאי, פתיחת תיק משכנתא, נוטריון וטאבו/משכון"
+                value={inputs.bankAppraisalNotaryCost}
+                onChange={(v) => update('bankAppraisalNotaryCost', Math.max(0, v))}
+                min={0}
+                max={15_000}
+                step={250}
+                unit="₪"
+                compact
+              />
+            </div>
+
+            {/* Group B: Handover & Later Ancillary Costs (counted ONCE in laterAncillaryCosts) */}
+            <div className="p-3.5 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-3.5">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+                <div>
+                  <div className="text-xs font-extrabold text-slate-800">
+                    ב. הוצאות בנייה, מסירה והכנה להשכרה
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    מדד תשומות חוזי, חיבור מונים, בדק בית ואבזור
+                  </div>
+                </div>
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 tabular-nums shrink-0">
+                  {formatILS(summary.deductions.totalLaterAncillaryCosts)}
+                </span>
+              </div>
+
+              {/* 6. Construction Madad (Auto + Manual Override) */}
+              <div className="p-2.5 rounded-xl bg-white border border-slate-200/80 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">מדד תשומות הבנייה</div>
+                    <div className="text-[11px] text-indigo-700 font-semibold tabular-nums">
+                      {inputs.autoCalculateMadad
+                        ? `אוטומטי: ${formatILS(summary.totalAutoMadad)} (0% ל-20% • 50% ל-80%)`
+                        : `ידני: ${formatILS(inputs.manualMadadCost)}`}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChange({
+                        ...inputs,
+                        autoCalculateMadad: !inputs.autoCalculateMadad,
+                        manualMadadCost: inputs.autoCalculateMadad
+                          ? Math.round(summary.totalAutoMadad)
+                          : inputs.manualMadadCost,
+                      })
+                    }
+                    className={`px-2 py-0.5 text-[11px] font-semibold rounded-md border transition-colors ${
+                      !inputs.autoCalculateMadad
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-300'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {inputs.autoCalculateMadad ? 'עריכה ידנית' : 'חזור לאוטומטי'}
+                  </button>
+                </div>
+
+                {inputs.autoCalculateMadad ? (
+                  <SliderInput
+                    label="קצב עליית מדד תשומות שנתי משוער"
+                    value={inputs.annualMadadRate}
+                    onChange={(v) => update('annualMadadRate', Math.max(0, v))}
+                    min={0}
+                    max={6}
+                    step={0.25}
+                    unit="%"
+                    compact
+                  />
+                ) : (
+                  <SliderInput
+                    label="סכום מדד תשומות ידני"
+                    value={inputs.manualMadadCost}
+                    onChange={(v) => update('manualMadadCost', Math.max(0, v))}
+                    min={0}
+                    max={150_000}
+                    step={1_000}
+                    unit="₪"
+                    compact
+                  />
+                )}
+              </div>
+
+              {/* 7. Infrastructure & Utilities Connections */}
+              <SliderInput
+                label="חיבור תשתיות ומונים (חשמל, מים, גז)"
+                value={inputs.utilitiesConnectionCost}
+                onChange={(v) => update('utilitiesConnectionCost', Math.max(0, v))}
+                min={0}
+                max={20_000}
+                step={500}
+                unit="₪"
+                compact
+              />
+
+              {/* 8. Home Inspection Engineer */}
+              <SliderInput
+                label="בדק בית לפני מסירה (מהנדס)"
+                value={inputs.homeInspectionCost}
+                onChange={(v) => update('homeInspectionCost', Math.max(0, v))}
+                min={0}
+                max={10_000}
+                step={250}
+                unit="₪"
+                compact
+              />
+
+              {/* 9. Rental Fit-Out / Essentials */}
+              <SliderInput
+                label="אבזור בסיסי להשכרה (מזגנים, רשתות, תאורה, מקלחונים)"
+                value={inputs.rentalFitOutCost}
+                onChange={(v) => update('rentalFitOutCost', Math.max(0, v))}
+                min={0}
+                max={120_000}
+                step={1_000}
+                unit="₪"
+                compact
+              />
+            </div>
+
+            {/* Group C: Ongoing, Rental Tax, Selling Costs & Capital Gains Tax */}
+            <div className="p-3.5 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-3.5">
+              <div className="text-xs font-extrabold text-slate-800 pb-2 border-b border-slate-200/70">
+                ג. ביטוח משכנתא, מס שכירות, מכירה ומס שבח
+              </div>
+
+              {/* 10. Rental Income Tax (Auto >5,654 ILS + Manual Override) */}
+              <div className="p-2.5 rounded-xl bg-white border border-slate-200/80 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">
+                      מס הכנסה על שכירות (תקרת פטור 5,654 ₪/ח׳)
+                    </div>
+                    <div className="text-[11px] text-slate-600 tabular-nums">
+                      {inputs.autoRentalTax
+                        ? summary.totalRentalTaxPaid > 0
+                          ? `אוטומטי (אופטימלי): ${formatILS(summary.monthlyRentalTaxAverage)}/ח׳ (סה"כ ${formatILS(summary.totalRentalTaxPaid)})`
+                          : 'אוטומטי: 0 ₪/חודש (בתוך תקרת הפטור)'
+                        : `ידני: ${formatILS(inputs.manualMonthlyRentalTax)}/חודש`}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChange({
+                        ...inputs,
+                        autoRentalTax: !inputs.autoRentalTax,
+                        manualMonthlyRentalTax: inputs.autoRentalTax
+                          ? Math.round(summary.monthlyRentalTaxAverage)
+                          : inputs.manualMonthlyRentalTax,
+                      })
+                    }
+                    className={`px-2 py-0.5 text-[11px] font-semibold rounded-md border transition-colors ${
+                      !inputs.autoRentalTax
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-300'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {inputs.autoRentalTax ? 'עריכה ידנית' : 'חזור לאוטומטי'}
+                  </button>
+                </div>
+
+                {!inputs.autoRentalTax && (
+                  <SliderInput
+                    label="מס שכירות חודשי ידני"
+                    value={inputs.manualMonthlyRentalTax}
+                    onChange={(v) => update('manualMonthlyRentalTax', Math.max(0, v))}
+                    min={0}
+                    max={2_500}
+                    step={25}
+                    unit="₪"
+                    compact
+                  />
+                )}
+              </div>
+
+              {/* 11. Selling Costs */}
+              <SliderInput
+                label='עלויות מכירה (עו"ד מכירה, תיווך / ריענון)'
+                value={inputs.sellingCosts}
+                onChange={(v) => update('sellingCosts', Math.max(0, v))}
+                min={0}
+                max={150_000}
+                step={2_500}
+                unit="₪"
+                compact
+                tooltip='הערכה שמרנית למכירה (עו"ד מכירה ~15,000 ₪ + תיווך מקומי או ריענון קל). ניתן לאפס ל-0 ₪.'
+              />
+
+              {/* 12. Mortgage Term & Insurance */}
+              <SliderInput
+                label="תקופת המשכנתא"
+                value={inputs.loanTermYears}
+                onChange={(v) => update('loanTermYears', v)}
+                min={10}
+                max={30}
+                step={1}
+                unit="שנים"
+                compact
+              />
+
+              <SliderInput
+                label="ביטוח משכנתא חודשי (חיים ומבנה)"
+                value={inputs.monthlyInsurance}
+                onChange={(v) => update('monthlyInsurance', Math.max(0, v))}
+                min={0}
+                max={600}
+                step={10}
+                unit="₪"
+                compact
+              />
+
+              {/* 13. Capital Gains Tax (Exempt toggle + Manual Override) */}
+              <div className="p-2.5 rounded-xl bg-white border border-slate-200/80 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div>
+                      <div className="text-xs font-bold text-slate-800">
+                        מס שבח במכירה (25% ריאלי / פטור יחידה)
+                      </div>
+                      <div className="text-[11px] text-slate-500 tabular-nums">
+                        {inputs.capitalGainsTaxAuto
+                          ? inputs.capitalGainsTaxExempt
+                            ? '0 ₪ (פטור דירה יחידה מעל 18 ח׳)'
+                            : `מס שבח משוער (25% ריאלי): ${formatILS(summary.capitalGainsTax)}`
+                          : `ידני: ${formatILS(summary.capitalGainsTax)}`}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChange({
+                        ...inputs,
+                        capitalGainsTaxAuto: !inputs.capitalGainsTaxAuto,
+                        capitalGainsTaxManual: inputs.capitalGainsTaxAuto
+                          ? Math.round(summary.capitalGainsTax)
+                          : inputs.capitalGainsTaxManual,
+                      })
+                    }
+                    className={`px-2 py-0.5 text-[11px] font-semibold rounded-md border transition-colors ${
+                      !inputs.capitalGainsTaxAuto
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-300'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {inputs.capitalGainsTaxAuto ? 'עריכה ידנית' : 'חזור לאוטומטי'}
+                  </button>
+                </div>
+
+                {inputs.capitalGainsTaxAuto ? (
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] font-semibold text-slate-700">
+                      פטור דירה יחידה (החזקה ≥18 ח׳ ממסירה)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => update('capitalGainsTaxExempt', !inputs.capitalGainsTaxExempt)}
+                      className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 ${
+                        inputs.capitalGainsTaxExempt ? 'bg-emerald-600' : 'bg-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                          inputs.capitalGainsTaxExempt ? '-translate-x-4.5' : '-translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                ) : (
+                  <SliderInput
+                    label="מס שבח ידני במכירה"
+                    value={inputs.capitalGainsTaxManual}
+                    onChange={(v) => update('capitalGainsTaxManual', Math.max(0, v))}
+                    min={0}
+                    max={400_000}
+                    step={2_500}
+                    unit="₪"
+                    compact
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Subtle 1-click Reset Defaults button */}
+            <div className="pt-1 flex justify-end">
               <button
                 type="button"
-                onClick={() => update('capitalGainsTaxExempt', !inputs.capitalGainsTaxExempt)}
-                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 ${
-                  inputs.capitalGainsTaxExempt ? 'bg-emerald-600' : 'bg-slate-300'
-                }`}
+                onClick={resetExpenseDefaults}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:text-indigo-700 hover:bg-indigo-50/70 rounded-lg transition-colors"
               >
-                <span
-                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                    inputs.capitalGainsTaxExempt ? '-translate-x-4.5' : '-translate-x-1'
-                  }`}
-                />
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>שחזר ברירות מחדל להוצאות</span>
               </button>
             </div>
           </AccordionSection>
@@ -1134,7 +1571,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="text-xs font-semibold text-slate-500">
-                  רווח נקי צפוי עד מכירה ({summary.exitDateLabel}
+                  רווח נקי סופי עד מכירה ({summary.exitDateLabel}
                   {showRealValues ? ' • ריאלי 2026' : ''})
                 </div>
                 <div
@@ -1165,6 +1602,13 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     : 'מכירה ידנית'}
               </span>
             </div>
+
+            <NetProfitDisclaimer
+              testId="tab1-net-disclaimer"
+              summaryLine={`כולל ניכוי ${formatILS(d.totalAncillaryCosts)} נלוות ורכישה (מס רכישה, עו"ד, מדד, אבזור), ${formatILS(d.totalMortgageInterest + d.totalMortgageInsurance + d.totalGapLoanInterest)} ריביות וביטוחים ו-${formatILS(d.sellingCosts + d.capitalGainsTax + d.totalRentalIncomeTax)} מכירה ומיסים.`}
+              lines={reDeductionLines}
+              confirmationText="כל הוצאות הרכישה, המדד, הריביות, הביטוחים, בלת״מ ומס שכירות, עלויות המכירה ומס השבח כבר נוכו מהרווח הנקי המוצג למעלה (אפס ספירה כפולה)."
+            />
 
             <div
               className={`rounded-xl px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2 tabular-nums ${
@@ -1231,17 +1675,19 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 {formatILS(displayCashFromSale)}
               </div>
               <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
-                יתרת משכנתא: {formatCompactILS(summary.remainingBalanceAtExit)}
+                יתרת משכנתא: {formatCompactILS(defl(summary.remainingBalanceAtExit))}
               </div>
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <div className="text-xs text-slate-500 font-medium">מדד תשומות (חוזה)</div>
+              <div className="text-xs text-slate-500 font-medium">
+                {inputs.autoCalculateMadad ? 'מדד תשומות (חוזה)' : 'מדד תשומות (ידני)'}
+              </div>
               <div className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums mt-1">
-                {formatILS(summary.totalAutoMadad)}
+                {formatILS(defl(summary.effectiveMadadCost))}
               </div>
               <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
-                ריבית בנייה: {formatCompactILS(summary.totalConstructionInterest)}
+                ריבית בנייה: {formatCompactILS(defl(summary.totalConstructionInterest))}
               </div>
             </div>
 
@@ -1561,16 +2007,18 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     <span className="text-indigo-700">{formatILS(displayCashFromSale)}</span>
                   </div>
                   <div className="flex justify-between py-1">
-                    <span className="text-slate-600">הון עצמי + נלוות המשך</span>
+                    <span className="text-slate-600">
+                      הון עצמי ששולם (כולל חתימה) + נלוות מסירה והמשך
+                    </span>
                     <span className="text-slate-700">
-                      {formatILS(-(summary.effectiveInitialEquity + summary.laterAncillaryCosts))}
+                      {formatILS(-defl(summary.equityUsedUpfront + summary.laterAncillaryCosts))}
                     </span>
                   </div>
                   {summary.totalGapLoanPaymentsMade > 0 && (
                     <div className="flex justify-between py-1">
                       <span className="text-slate-600">תשלומי הלוואה משלימה</span>
                       <span className="text-slate-700">
-                        {formatILS(-summary.totalGapLoanPaymentsMade)}
+                        {formatILS(-defl(summary.totalGapLoanPaymentsMade))}
                       </span>
                     </div>
                   )}
@@ -1578,18 +2026,21 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     <span className="text-slate-600">תשלומי בנייה (משכנתא + ביטוח)</span>
                     <span className="text-slate-700">
                       {formatILS(
-                        -(summary.totalConstructionMortgagePaid + summary.totalConstructionInsurance)
+                        -defl(summary.totalConstructionMortgagePaid + summary.totalConstructionInsurance)
                       )}
                     </span>
                   </div>
                   <div className="flex justify-between py-1">
-                    <span className="text-slate-600">פער שכירות מצטבר</span>
+                    <span className="text-slate-600">
+                      פער שכירות מצטבר (אחרי בלת&quot;מ ומס שכירות{' '}
+                      {formatILS(defl(summary.totalRentalTaxPaid))})
+                    </span>
                     <span
                       className={
                         summary.totalRentalNetGap >= 0 ? 'text-emerald-700' : 'text-rose-600'
                       }
                     >
-                      {formatILS(summary.totalRentalNetGap, true)}
+                      {formatILS(defl(summary.totalRentalNetGap), true)}
                     </span>
                   </div>
                   <div className="flex justify-between py-2 px-3 rounded-xl bg-emerald-50/70 border border-emerald-200/70 font-extrabold text-sm text-emerald-900">
@@ -1654,16 +2105,25 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                         סה&quot;כ חוזה
                       </td>
                       <td className="py-2.5 px-2">{totalMilestonePct}%</td>
-                      <td className="py-2.5 px-2">{formatILS(inputs.contractPrice)}</td>
+                      <td className="py-2.5 px-2">
+                        {formatILS(
+                          summary.computedMilestones.reduce((acc, m) => acc + m.totalAmount, 0)
+                        )}
+                      </td>
                       <td className="py-2.5 px-2 text-emerald-800">
-                        {formatILS(inputs.contractPrice - summary.totalMortgageDrawn)}
+                        {formatILS(
+                          summary.computedMilestones.reduce(
+                            (acc, m) => acc + m.equityPortion + m.gapPortion,
+                            0
+                          )
+                        )}
                       </td>
                       <td className="py-2.5 px-2 text-indigo-800">
                         {formatILS(summary.totalMortgageDrawn)}
                       </td>
                       <td className="py-2.5 px-2" colSpan={2} />
                       <td className="py-2.5 px-2 text-amber-800">
-                        {formatILS(summary.totalAutoMadad)}
+                        {formatILS(summary.effectiveMadadCost)}
                       </td>
                     </tr>
                   </tfoot>
@@ -1682,6 +2142,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 stockAnnualReturn={invInputs.expectedAnnualReturn}
                 showRealValues={showRealValues}
                 annualInflation={invInputs.annualInflation}
+                constructionYears={summary.effectiveConstructionMonths / 12}
               />
             )}
           </div>

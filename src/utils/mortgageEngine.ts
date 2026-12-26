@@ -1,12 +1,23 @@
 import {
+  calculateIsraeliMonthlyRentalTax,
+  calculateIsraeliPurchaseTax,
+  DEFAULT_RE_EXPENSES_2026,
+  ISRAELI_MACRO,
+  ISRAELI_RENTAL_TAX_2026,
+  RentalTaxTrackUsed,
+} from '../config/israeliBenchmarks';
+import {
   ComputedMilestoneRow,
   DEFAULT_CONTRACT_MILESTONES,
+  DEFAULT_GLOBAL_SETTINGS,
+  GlobalSimulationSettings,
   GraceMode,
   HoldChartPoint,
   HoldHorizonRow,
   HoldVsSellSummary,
   InvestmentInputs,
   LegalSaleRuleTriggered,
+  RealEstateDeductionsBreakdown,
   RealEstateInputs,
   RealEstateMonthRow,
   RealEstateSummary,
@@ -16,13 +27,18 @@ import {
   addMonthsYM,
   dateISOToYM,
   daysBetweenISO,
+  deflateToToday,
   diffMonthsYM,
   formatDateISODotted,
   formatHebrewMonthYear,
   minDateISO,
   parseYM,
 } from './formatters';
-import { simulateCashFlowPortfolio } from './investmentEngine';
+import {
+  getCustomTaxConfig,
+  getEffectiveTradingFeePercent,
+  simulateCashFlowPortfolio,
+} from './investmentEngine';
 
 /**
  * Standard Spitzer (annuity) monthly payment formula.
@@ -125,6 +141,29 @@ export function calculateAnnualizedIRR(monthlyCashFlows: number[]): number {
   return Number.isFinite(ann) ? ann : 0;
 }
 
+/**
+ * Helper to compute itemized buyer's lawyer fee (either % + 18% VAT or fixed ILS).
+ */
+export function computeBuyerLawyerCost(inputs: RealEstateInputs): number {
+  if (inputs.buyerLawyerMode === 'fixed') {
+    return Math.max(0, inputs.buyerLawyerFixed ?? 0);
+  }
+  const pct = Math.max(0, inputs.buyerLawyerPercent ?? DEFAULT_RE_EXPENSES_2026.buyerLawyerPercent);
+  const vatMult =
+    inputs.buyerLawyerIncludeVat !== false ? 1 + ISRAELI_MACRO.vatRatePercent / 100 : 1;
+  return Math.round(Math.max(0, inputs.contractPrice) * (pct / 100) * vatMult);
+}
+
+/**
+ * Helper to compute effective Purchase Tax (auto 2026 Israeli brackets or manual override).
+ */
+export function computeEffectivePurchaseTax(inputs: RealEstateInputs): number {
+  if (inputs.purchaseTaxAuto === false) {
+    return Math.max(0, inputs.purchaseTaxManual ?? 0);
+  }
+  return calculateIsraeliPurchaseTax(inputs.contractPrice, inputs.isSingleHome !== false);
+}
+
 function simulateConstructionMapForGrace(
   trancheMap: Map<number, number>,
   annualInterestRate: number,
@@ -162,7 +201,7 @@ function simulateConstructionMapForGrace(
   return paymentsByMonth;
 }
 
-function computeRentalMonthEffectiveRent(
+function computeRentalMonthEffectiveRentBeforeTax(
   rentalMonthIndex: number,
   baseEffectiveMonthlyRent: number,
   inputs: RealEstateInputs,
@@ -186,7 +225,30 @@ function computeRentalMonthEffectiveRent(
   return grownRent * (1 - discount / 100);
 }
 
-export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary {
+function computeMonthlyRentalTaxForAmount(
+  rentCollectedThisMonth: number,
+  inputs: RealEstateInputs
+): { tax: number; track: RentalTaxTrackUsed } {
+  if (inputs.autoRentalTax === false) {
+    const manual = Math.min(
+      Math.max(0, rentCollectedThisMonth),
+      Math.max(0, inputs.manualMonthlyRentalTax ?? 0)
+    );
+    return { tax: manual, track: 'manual' };
+  }
+  const res = calculateIsraeliMonthlyRentalTax(rentCollectedThisMonth);
+  return { tax: res.monthlyTax, track: res.trackUsed };
+}
+
+/**
+ * Canonical Real Estate & Mortgage calculation engine (SSOT).
+ * Enforces strict zero-double-counting and full all-in net profit after EVERY expense & tax.
+ */
+export function calculateRealEstate(
+  inputs: RealEstateInputs,
+  globalSettings: GlobalSimulationSettings = DEFAULT_GLOBAL_SETTINGS
+): RealEstateSummary {
+  const annualInflation = globalSettings.annualInflation ?? ISRAELI_MACRO.defaultInflationPercent;
   const isContractMode = inputs.scheduleMode !== 'even';
   const milestonesSource =
     inputs.contractMilestones && inputs.contractMilestones.length > 0
@@ -204,7 +266,7 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
   const monthlyRate = inputs.annualInterestRate / 100 / 12;
   const loanTermMonths = Math.max(12, Math.round(inputs.loanTermYears * 12));
 
-  // 1. Contractual Madad Pre-Calculation (needed for total ancillary costs)
+  // 1. Contractual Madad Pre-Calculation (0% on first 20%, 50% on last 80%, capped at handoverDate)
   let totalAutoMadad = 0;
   const milestoneMadads = milestonesSource.map((ms) => {
     const totalAmount = Math.round(inputs.contractPrice * (ms.percentage / 100));
@@ -219,39 +281,82 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     return { totalAmount, madadCost };
   });
 
-  let effectiveAncillaryCosts: number;
-  if (isContractMode && inputs.autoCalculateMadad) {
-    effectiveAncillaryCosts =
-      totalAutoMadad +
-      inputs.ancillaryBreakdown.legalAdvisorCost +
-      inputs.ancillaryBreakdown.acEquipmentCost;
-  } else if (inputs.useAncillaryBreakdown) {
-    effectiveAncillaryCosts =
-      inputs.ancillaryBreakdown.indexCost +
-      inputs.ancillaryBreakdown.legalAdvisorCost +
-      inputs.ancillaryBreakdown.acEquipmentCost;
-  } else {
-    effectiveAncillaryCosts = inputs.ancillaryCosts;
-  }
+  // 2. Itemized Purchase/Signing Fees (counted ONCE in 45-day cash requirement)
+  const purchaseTax = computeEffectivePurchaseTax(inputs);
+  const buyerLawyerCost = computeBuyerLawyerCost(inputs);
+  const contractorLawyerCost = Math.max(
+    0,
+    inputs.contractorLawyerCost ?? DEFAULT_RE_EXPENSES_2026.contractorLawyerCost
+  );
+  const mortgageAdvisorCost = Math.max(
+    0,
+    inputs.mortgageAdvisorCost ?? DEFAULT_RE_EXPENSES_2026.mortgageAdvisorCost
+  );
+  const bankAppraisalNotaryCost = Math.max(
+    0,
+    inputs.bankAppraisalNotaryCost ?? DEFAULT_RE_EXPENSES_2026.bankAppraisalNotaryCost
+  );
+  const totalUpfrontSigningFees =
+    purchaseTax +
+    buyerLawyerCost +
+    contractorLawyerCost +
+    mortgageAdvisorCost +
+    bankAppraisalNotaryCost;
 
-  // Upgrade C: 45-Day Upfront Cash Gap & Strict Zero-Double-Counting Allocation
-  const signingDayFees = isContractMode
-    ? Math.min(effectiveAncillaryCosts, Math.max(0, inputs.signingDayFees ?? 20_000))
-    : 0;
-  const laterAncillaryCosts = Math.max(0, effectiveAncillaryCosts - signingDayFees);
+  // 3. Itemized Handover & Later Ancillary Costs (counted ONCE in laterAncillaryCosts)
+  const effectiveMadadCost =
+    isContractMode && inputs.autoCalculateMadad
+      ? totalAutoMadad
+      : Math.max(0, inputs.manualMadadCost ?? 0);
+  const utilitiesConnectionCost = Math.max(
+    0,
+    inputs.utilitiesConnectionCost ?? DEFAULT_RE_EXPENSES_2026.utilitiesConnectionCost
+  );
+  const homeInspectionCost = Math.max(
+    0,
+    inputs.homeInspectionCost ?? DEFAULT_RE_EXPENSES_2026.homeInspectionCost
+  );
+  const rentalFitOutCost = Math.max(
+    0,
+    inputs.rentalFitOutCost ?? DEFAULT_RE_EXPENSES_2026.rentalFitOutCost
+  );
+  const totalLaterAncillaryCosts =
+    effectiveMadadCost + utilitiesConnectionCost + homeInspectionCost + rentalFitOutCost;
 
-  const first45DaysContractDue = Math.round(inputs.contractPrice * 0.2);
+  const effectiveAncillaryCosts = totalUpfrontSigningFees + totalLaterAncillaryCosts;
+
+  // 4. Strict Zero-Double-Counting Allocation for 45-Day Upfront Cash Gap
+  // In contract mode: upfront signing fees are paid within the first 45 days alongside the 20% contract milestones.
+  // In legacy even mode: equity goes straight to contractPrice, and all ancillary costs sit in laterAncillaryCosts.
+  const signingDayFees = isContractMode ? totalUpfrontSigningFees : 0;
+  const laterAncillaryCosts = isContractMode ? totalLaterAncillaryCosts : effectiveAncillaryCosts;
+
+  // First 45 days contract due = exact sum of milestones due within first 60 days (2.2.1 = 7% + 2.2.2 = 13% => 20%)
+  const first45DaysContractDue = isContractMode
+    ? milestonesSource.reduce((sum, ms, idx) => {
+        const isFirst45 =
+          ms.indexationRate === 0 || daysBetweenISO(signingDateISO, ms.dateISO) <= 60;
+        return sum + (isFirst45 ? milestoneMadads[idx].totalAmount : 0);
+      }, 0)
+    : Math.round(inputs.contractPrice * 0.2);
+
   const total45DayCashNeeded = first45DaysContractDue + signingDayFees;
   const upfrontEquityGap = isContractMode
     ? Math.max(0, total45DayCashNeeded - effectiveInitialEquity)
     : 0;
 
-  // Cash available for contract milestones after signingDayFees are paid from (equity + gap)
+  // Cap equity used upfront at (contractPrice + signingDayFees) so excess equity beyond 100% cash purchase isn't overcharged
+  const totalContractMilestonesSum = milestoneMadads.reduce((s, m) => s + m.totalAmount, 0);
+  const equityUsedUpfront = isContractMode
+    ? Math.min(effectiveInitialEquity, totalContractMilestonesSum + signingDayFees)
+    : effectiveInitialEquity;
+
+  // Cash pool for contract milestones after signingDayFees are paid from (equityUsedUpfront + upfrontEquityGap)
   const totalUpfrontPoolForMilestones = Math.max(
     0,
-    effectiveInitialEquity + upfrontEquityGap - signingDayFees
+    equityUsedUpfront + upfrontEquityGap - signingDayFees
   );
-  let remainingEquityForMilestones = Math.max(0, effectiveInitialEquity - signingDayFees);
+  let remainingEquityForMilestones = Math.max(0, equityUsedUpfront - signingDayFees);
   let remainingGapForMilestones = Math.max(
     0,
     totalUpfrontPoolForMilestones - remainingEquityForMilestones
@@ -285,7 +390,6 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     };
   });
 
-  // Effective mortgage drawn: in contract mode it equals sum of mortgageDrawdowns (exact zero double-counting!)
   const totalMortgageDrawn = isContractMode
     ? runningMortgage
     : Math.max(0, inputs.mortgageAmount + cashCushion);
@@ -363,35 +467,41 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
 
   const totalMonthlyHouseholdExpenses = declaredExpensesTotal + inputs.expenses.miscExpenses;
 
-  // Upgrade C: Supplemental Gap Loan Parameters
+  // 5. Supplemental Gap Loan Parameters
   const gapFundingMode = inputs.gapFundingMode ?? 'family';
   const hasGapLoan = upfrontEquityGap > 0 && gapFundingMode === 'loan';
   const gapLoanTermMonths = Math.max(12, Math.round((inputs.gapLoanTermYears || 5) * 12));
-  const gapMonthlyRate = (inputs.gapLoanInterestRate || 6.5) / 100 / 12;
+  const gapMonthlyRate = Math.max(0, inputs.gapLoanInterestRate ?? 6.5) / 100 / 12;
   const gapLoanMonthlyPayment = hasGapLoan
     ? calcSpitzerPMT(upfrontEquityGap, gapMonthlyRate, gapLoanTermMonths)
     : 0;
   let remainingGapBalance = upfrontEquityGap;
   let totalGapLoanPaymentsMade = 0;
+  let totalGapLoanInterestPaid = 0;
 
-  // 2. Month-by-Month Simulation
+  // 6. Month-by-Month Simulation
   const rows: RealEstateMonthRow[] = [];
   let balance = 0;
   let cumulativeDrawn = 0;
   let totalConstructionInterest = 0;
+  let totalRentalMortgageInterest = 0;
   let totalConstructionMortgagePaid = 0;
   let totalConstructionInsurance = 0;
   let totalRentalMortgagePaid = 0;
   let totalRentalInsurance = 0;
+  let totalGrossRentBeforeVacancy = 0;
+  let totalRentalVacancyAndMaintenance = 0;
+  let totalRentalTaxPaid = 0;
   let totalNetRentReceived = 0;
   let totalRentWithoutSoftness = 0;
   let peakConstructionPayment = 0;
   let fullMonthlyMortgagePayment = 0;
   let negativeCashFlowMonthsCount = 0;
+  let rentalTaxTrackUsed: RentalTaxTrackUsed = inputs.autoRentalTax === false ? 'manual' : 'exempt';
 
-  // Day-0 out of pocket = user's own equity + later ancillary costs (gap is funded via family debt or supplemental loan!)
-  let cumulativeOutOfPocket = effectiveInitialEquity + laterAncillaryCosts;
-  const irrCashFlows: number[] = [-(effectiveInitialEquity + laterAncillaryCosts)];
+  // Day-0 out of pocket = equityUsedUpfront + laterAncillaryCosts
+  let cumulativeOutOfPocket = equityUsedUpfront + laterAncillaryCosts;
+  const irrCashFlows: number[] = [-(equityUsedUpfront + laterAncillaryCosts)];
 
   const baseEffectiveMonthlyRent = inputs.expectedRent * (1 - inputs.vacancyRate / 100);
 
@@ -429,13 +539,17 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     let interestPaid = 0;
     let principalPaid = 0;
     let mortgagePayment = 0;
-    const insurancePaid = inputs.monthlyInsurance;
+    let insurancePaid = 0;
+    let grossRentBeforeVacancy = 0;
+    let vacancyAndSoftnessLoss = 0;
+    let rentalTaxPaid = 0;
     let rentForMonth = 0;
 
     if (isConstruction) {
       trancheDrawn = trancheMap.get(m) ?? 0;
       balance += trancheDrawn;
       cumulativeDrawn += trancheDrawn;
+      insurancePaid = balance > 0.01 || trancheDrawn > 0.01 ? inputs.monthlyInsurance : 0;
 
       const interest = balance * monthlyRate;
       if (inputs.graceMode === 'none') {
@@ -469,32 +583,55 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
         fullMonthlyMortgagePayment = fixedRentalSpitzer;
       }
 
+      insurancePaid = balance > 0.01 ? inputs.monthlyInsurance : 0;
       const interest = balance * monthlyRate;
       mortgagePayment = Math.min(balance + interest, fixedRentalSpitzer);
       interestPaid = interest;
       principalPaid = Math.max(0, mortgagePayment - interestPaid);
       balance = Math.max(0, balance - principalPaid);
 
-      rentForMonth = computeRentalMonthEffectiveRent(
+      grossRentBeforeVacancy = inputs.expectedRent;
+      const rentCollectedBeforeTax = computeRentalMonthEffectiveRentBeforeTax(
         rentalMonthIdx,
         baseEffectiveMonthlyRent,
         inputs,
         0
       );
-      totalRentWithoutSoftness += baseEffectiveMonthlyRent;
+      vacancyAndSoftnessLoss = Math.max(0, grossRentBeforeVacancy - rentCollectedBeforeTax);
+
+      const { tax: monthTax, track: monthTrack } = computeMonthlyRentalTaxForAmount(
+        rentCollectedBeforeTax,
+        inputs
+      );
+      rentalTaxPaid = monthTax;
+      if (monthTrack !== 'exempt' || rentalTaxTrackUsed === 'exempt') {
+        rentalTaxTrackUsed = monthTrack;
+      }
+      rentForMonth = Math.max(0, rentCollectedBeforeTax - rentalTaxPaid);
+
+      const baseNoSoftTax = computeMonthlyRentalTaxForAmount(baseEffectiveMonthlyRent, inputs).tax;
+      totalRentWithoutSoftness += Math.max(0, baseEffectiveMonthlyRent - baseNoSoftTax);
+
+      totalRentalMortgageInterest += interestPaid;
       totalRentalMortgagePaid += mortgagePayment;
       totalRentalInsurance += insurancePaid;
+      totalGrossRentBeforeVacancy += grossRentBeforeVacancy;
+      totalRentalVacancyAndMaintenance += vacancyAndSoftnessLoss;
+      totalRentalTaxPaid += rentalTaxPaid;
       totalNetRentReceived += rentForMonth;
     }
 
     // Supplemental Gap Loan Payment (starts Month 2 through min(loanTerm, exitMonth))
     let gapLoanPayment = 0;
+    let gapLoanInterestPaid = 0;
     if (hasGapLoan && m >= 2 && remainingGapBalance > 0.01) {
       const gapInterest = remainingGapBalance * gapMonthlyRate;
       gapLoanPayment = Math.min(remainingGapBalance + gapInterest, gapLoanMonthlyPayment);
+      gapLoanInterestPaid = gapInterest;
       const gapPrincipal = Math.max(0, gapLoanPayment - gapInterest);
       remainingGapBalance = Math.max(0, remainingGapBalance - gapPrincipal);
       totalGapLoanPaymentsMade += gapLoanPayment;
+      totalGapLoanInterestPaid += gapLoanInterestPaid;
     }
 
     const netCashFlowToDeal = rentForMonth - mortgagePayment - insurancePaid - gapLoanPayment;
@@ -532,6 +669,10 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
       mortgagePayment,
       insurancePaid,
       gapLoanPayment,
+      gapLoanInterestPaid,
+      grossRentBeforeVacancy,
+      vacancyAndSoftnessLoss,
+      rentalTaxPaid,
       effectiveRent: rentForMonth,
       householdIncome,
       householdExpenses,
@@ -549,9 +690,13 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
   }
 
   const remainingTermPostConstruction = Math.max(1, loanTermMonths - effectiveConstructionMonths);
+  // Only the portion of cashCushion that actually increases mortgage drawdown raises the monthly mortgage payment
+  const mortgageIncreaseFromCushion = isContractMode
+    ? Math.max(0, Math.min(cashCushion, inputs.initialEquity - total45DayCashNeeded))
+    : cashCushion;
   const cushionMonthlyPaymentDelta =
-    cashCushion > 0
-      ? calcSpitzerPMT(cashCushion, monthlyRate, remainingTermPostConstruction)
+    mortgageIncreaseFromCushion > 0
+      ? calcSpitzerPMT(mortgageIncreaseFromCushion, monthlyRate, remainingTermPostConstruction)
       : 0;
 
   const remainingBalanceAtExit = balance;
@@ -577,46 +722,55 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     }
   }
 
-  const taxBasis = inputs.contractPrice + effectiveAncillaryCosts + inputs.sellingCosts;
+  // 7. Capital Gains Tax (מס שבח): 0 if exempt single home, else 25% real tax on net gain above CPI-indexed basis (or manual override)
+  const sellingCosts = Math.max(0, inputs.sellingCosts || 0);
+  const nominalPurchaseBasis = inputs.contractPrice + effectiveAncillaryCosts;
+  const indexedPurchaseBasis =
+    nominalPurchaseBasis * Math.pow(1 + Math.max(0, annualInflation) / 100, totalYears);
+  const effectiveCapitalGainsTaxBasis = Math.max(nominalPurchaseBasis, indexedPurchaseBasis) + sellingCosts;
+
   let capitalGainsTax = 0;
-  if (!inputs.capitalGainsTaxExempt) {
-    const taxableGain = Math.max(0, expectedSalePrice - taxBasis);
-    capitalGainsTax = taxableGain * 0.25;
+  if (inputs.capitalGainsTaxAuto === false) {
+    capitalGainsTax = Math.max(0, inputs.capitalGainsTaxManual ?? 0);
+  } else if (!inputs.capitalGainsTaxExempt) {
+    const taxableRealGain = Math.max(0, expectedSalePrice - effectiveCapitalGainsTaxBasis);
+    capitalGainsTax = taxableRealGain * 0.25;
   }
 
-  // Exact Cash at Exit deducts remaining mortgage AND remaining gap debt (family or loan)
   const cashFromSale =
     expectedSalePrice -
     remainingBalanceAtExit -
     remainingGapDebtAtExit -
-    inputs.sellingCosts -
+    sellingCosts -
     capitalGainsTax;
 
-  const totalMortgageAndInsurancePaid =
-    totalConstructionMortgagePaid +
-    totalConstructionInsurance +
-    totalRentalMortgagePaid +
-    totalRentalInsurance;
+  const totalMortgagePayments = totalConstructionMortgagePaid + totalRentalMortgagePaid;
+  const totalMortgageInsurance = totalConstructionInsurance + totalRentalInsurance;
+  const totalMortgageAndInsurancePaid = totalMortgagePayments + totalMortgageInsurance;
 
-  // Strict Zero-Double-Counting Net Profit Identity across BOTH funding modes
   const totalCostsExcludingSale =
-    effectiveInitialEquity +
+    equityUsedUpfront +
     laterAncillaryCosts +
     totalMortgageAndInsurancePaid +
     totalGapLoanPaymentsMade -
     totalNetRentReceived;
 
   const netProfit = cashFromSale - totalCostsExcludingSale;
+  const netProfitReal = deflateToToday(netProfit, totalYears, annualInflation, true);
 
   const baseBreakEven =
     remainingBalanceAtExit +
     remainingGapDebtAtExit +
-    inputs.sellingCosts +
+    sellingCosts +
     totalCostsExcludingSale;
+
   let breakEvenSalePrice = baseBreakEven;
-  if (!inputs.capitalGainsTaxExempt && baseBreakEven > taxBasis) {
-    breakEvenSalePrice = (baseBreakEven - 0.25 * taxBasis) / 0.75;
+  if (inputs.capitalGainsTaxAuto === false) {
+    breakEvenSalePrice = baseBreakEven + capitalGainsTax;
+  } else if (!inputs.capitalGainsTaxExempt && baseBreakEven > effectiveCapitalGainsTaxBasis) {
+    breakEvenSalePrice = (baseBreakEven - 0.25 * effectiveCapitalGainsTaxBasis) / 0.75;
   }
+
   const safetyMarginPercent =
     expectedSalePrice > 0
       ? ((expectedSalePrice - breakEvenSalePrice) / expectedSalePrice) * 100
@@ -632,8 +786,9 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     totalNetRentReceived - totalRentalMortgagePaid - totalRentalInsurance;
   const monthlyRentalNetGap =
     effectiveRentalMonths > 0 ? totalRentalNetGap / effectiveRentalMonths : 0;
+  const monthlyRentalTaxAverage =
+    effectiveRentalMonths > 0 ? totalRentalTaxPaid / effectiveRentalMonths : 0;
 
-  // Bank DTI includes supplemental gap loan monthly payment when 'loan' mode is active
   const effectiveBankIncome = inputs.separateBankIncome
     ? inputs.bankRecognizedIncome
     : inputs.netIncome;
@@ -737,6 +892,40 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     ? firstMajorTrancheMs?.dateLabel ?? null
     : null;
 
+  const totalMortgageInterest = totalConstructionInterest + totalRentalMortgageInterest;
+  const deductions: RealEstateDeductionsBreakdown = {
+    purchaseTax,
+    buyerLawyerCost,
+    contractorLawyerCost,
+    mortgageAdvisorCost,
+    bankAppraisalNotaryCost,
+    totalUpfrontSigningFees,
+    madadCost: effectiveMadadCost,
+    utilitiesConnectionCost,
+    homeInspectionCost,
+    rentalFitOutCost,
+    totalLaterAncillaryCosts,
+    totalAncillaryCosts: effectiveAncillaryCosts,
+    totalConstructionInterest,
+    totalRentalMortgageInterest,
+    totalMortgageInterest,
+    totalMortgageInsurance,
+    totalGapLoanInterest: totalGapLoanInterestPaid,
+    totalRentalVacancyAndMaintenance,
+    totalRentalIncomeTax: totalRentalTaxPaid,
+    sellingCosts,
+    capitalGainsTax,
+    totalAllExpensesAndTaxes:
+      effectiveAncillaryCosts +
+      totalMortgageInterest +
+      totalMortgageInsurance +
+      totalGapLoanInterestPaid +
+      totalRentalVacancyAndMaintenance +
+      totalRentalTaxPaid +
+      sellingCosts +
+      capitalGainsTax,
+  };
+
   return {
     rows,
     effectiveConstructionMonths,
@@ -745,9 +934,11 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     totalYears,
     computedMilestones,
     totalAutoMadad,
+    effectiveMadadCost,
     effectiveAncillaryCosts,
     signingDayFees,
     laterAncillaryCosts,
+    deductions,
     first45DaysContractDue,
     total45DayCashNeeded,
     upfront20PercentRequired: first45DaysContractDue,
@@ -755,6 +946,7 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     gapFundingMode,
     gapLoanMonthlyPayment,
     totalGapLoanPaymentsMade,
+    totalGapLoanInterestPaid,
     remainingGapDebtAtExit,
     totalMortgageDrawn,
     negativeCashFlowMonthsCount,
@@ -775,6 +967,7 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     firstMajorTrancheDateLabel,
     effectiveMortgageAmount,
     effectiveInitialEquity,
+    equityUsedUpfront,
     cushionMonthlyPaymentDelta,
     builtInDiscount,
     ltvContract,
@@ -788,10 +981,16 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     capitalGainsTax,
     cashFromSale,
     totalConstructionInterest,
+    totalRentalMortgageInterest,
     totalConstructionMortgagePaid,
     totalConstructionInsurance,
     totalRentalMortgagePaid,
     totalRentalInsurance,
+    totalGrossRentBeforeVacancy,
+    totalRentalVacancyAndMaintenance,
+    totalRentalTaxPaid,
+    monthlyRentalTaxAverage,
+    rentalTaxTrackUsed,
     totalNetRentReceived,
     totalRentalNetGap,
     monthlyRentalNetGap,
@@ -800,6 +999,7 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     totalMortgageAndInsurancePaid,
     totalOutOfPocket: cumulativeOutOfPocket,
     netProfit,
+    netProfitReal,
     totalRoiPercent,
     annualizedIrrPercent,
     effectiveBankIncome,
@@ -812,56 +1012,76 @@ export function simulateRealEstate(inputs: RealEstateInputs): RealEstateSummary 
     trancheComparison,
     declaredExpensesTotal,
     totalMonthlyHouseholdExpenses,
-    rentTaxWarning: inputs.expectedRent > 5_650,
-    exemptMonthsWarning: inputs.capitalGainsTaxExempt && effectiveRentalMonths < 18,
+    rentTaxWarning:
+      inputs.expectedRent > ISRAELI_RENTAL_TAX_2026.monthlyExemptionCeiling ||
+      totalRentalTaxPaid > 0,
+    exemptMonthsWarning:
+      inputs.capitalGainsTaxAuto !== false &&
+      inputs.capitalGainsTaxExempt &&
+      effectiveRentalMonths < DEFAULT_RE_EXPENSES_2026.capitalGainsExemptMinMonths,
   };
+}
+
+/**
+ * Backwards-compatible alias for calculateRealEstate.
+ */
+export function simulateRealEstate(
+  inputs: RealEstateInputs,
+  globalSettings: GlobalSimulationSettings = DEFAULT_GLOBAL_SETTINGS
+): RealEstateSummary {
+  return calculateRealEstate(inputs, globalSettings);
 }
 
 /**
  * "Hold vs. Sell" Engine ("מכירה מיד מול המשך החזקה")
  */
-export function simulateHoldVsSell(
+export function calculateHoldVsSell(
   reInputs: RealEstateInputs,
   reSummary: RealEstateSummary,
-  invInputs: InvestmentInputs
+  invInputs: InvestmentInputs,
+  globalSettings: GlobalSimulationSettings = {
+    showRealValues: invInputs.showRealValues,
+    annualInflation: invInputs.annualInflation,
+  }
 ): HoldVsSellSummary {
   const maxHoldYears = 30;
   const maxHoldMonths = maxHoldYears * 12;
   const handoverYear = parseYM(reSummary.keyHandoverDateYM).year;
   const legalExitMonthsFromHandover = Math.max(1, reSummary.effectiveRentalMonths);
   const legalExitYear = parseYM(reSummary.exitDateYM).year;
+  const annualInflation = globalSettings.annualInflation ?? invInputs.annualInflation;
 
   const monthlyRate = reInputs.annualInterestRate / 100 / 12;
   const baseEffectiveMonthlyRent = reInputs.expectedRent * (1 - reInputs.vacancyRate / 100);
   const rentGrowth = Math.max(0, reInputs.holdRentGrowthRate ?? 2.5);
   const appreciationRate = reSummary.impliedAnnualAppreciation / 100;
+  const waveDiscount = Math.min(50, Math.max(0, reInputs.salePriceWaveDiscountPercent || 0));
   const fixedSpitzer = reSummary.fullMonthlyMortgagePayment;
 
   const endConstRow = reSummary.rows[reSummary.effectiveConstructionMonths - 1];
   let balance = endConstRow ? endConstRow.remainingBalance : reSummary.effectiveMortgageAmount;
   let gapBal = endConstRow ? endConstRow.remainingGapBalance : reSummary.upfrontEquityGap;
   const hasGapLoan = reSummary.upfrontEquityGap > 0 && reSummary.gapFundingMode === 'loan';
-  const gapRate = (reInputs.gapLoanInterestRate || 6.5) / 100 / 12;
+  const gapRate = Math.max(0, reInputs.gapLoanInterestRate ?? 6.5) / 100 / 12;
 
   let cumRentalMortgageAndIns = 0;
   let cumGapLoanPostHandover = 0;
   let cumNetRent = 0;
 
-  // Gap loan payments already made during construction
   let constructionGapPaid = 0;
   for (let i = 0; i < reSummary.effectiveConstructionMonths && i < reSummary.rows.length; i++) {
     constructionGapPaid += reSummary.rows[i].gapLoanPayment;
   }
 
   const constructionSunkCost =
-    reSummary.effectiveInitialEquity +
+    reSummary.equityUsedUpfront +
     reSummary.laterAncillaryCosts +
     reSummary.totalConstructionMortgagePaid +
     reSummary.totalConstructionInsurance +
     constructionGapPaid;
 
-  const taxBasis =
-    reInputs.contractPrice + reSummary.effectiveAncillaryCosts + reInputs.sellingCosts;
+  const nominalPurchaseBasis = reInputs.contractPrice + reSummary.effectiveAncillaryCosts;
+  const sellingCosts = Math.max(0, reInputs.sellingCosts || 0);
 
   const monthlyHoldSnapshots: {
     rentalMonth: number;
@@ -891,12 +1111,27 @@ export function simulateHoldVsSell(
       cumGapLoanPostHandover += gapPmt;
     }
 
-    const monthlyRent = computeRentalMonthEffectiveRent(
+    // Match calculateRealEstate exactly during pre-exit months; apply holdRentGrowthRate post-exit
+    const postExitYears =
+      rm > legalExitMonthsFromHandover
+        ? Math.floor((rm - legalExitMonthsFromHandover - 1) / 12) + 1
+        : 0;
+    const grownBaseRent =
+      postExitYears > 0 && rentGrowth > 0
+        ? baseEffectiveMonthlyRent * Math.pow(1 + rentGrowth / 100, postExitYears)
+        : baseEffectiveMonthlyRent;
+    const monthlyRentBeforeTax = computeRentalMonthEffectiveRentBeforeTax(
       rm,
-      baseEffectiveMonthlyRent,
+      grownBaseRent,
       reInputs,
-      rentGrowth
+      0
     );
+    const { tax: monthlyRentTax } = computeMonthlyRentalTaxForAmount(
+      monthlyRentBeforeTax,
+      reInputs
+    );
+    const monthlyRent = Math.max(0, monthlyRentBeforeTax - monthlyRentTax);
+
     const monthlyMortgageAndIns = mortgagePayment + insurance + gapPmt;
     const netRentalFlow = monthlyRent - monthlyMortgageAndIns;
 
@@ -909,13 +1144,25 @@ export function simulateHoldVsSell(
     cumNetRent += monthlyRent;
 
     const totalYearsFromStart = (reSummary.effectiveConstructionMonths + rm) / 12;
-    const propertyValue = reInputs.marketValue * Math.pow(1 + appreciationRate, totalYearsFromStart);
+    const basePropertyValue =
+      reInputs.marketValue * Math.pow(1 + appreciationRate, totalYearsFromStart);
+    // Apply wave discount consistently at/before legal exit (holding long-term avoids the exit-wave flood)
+    const propertyValue =
+      rm <= legalExitMonthsFromHandover && reInputs.salePriceMode === 'appreciation'
+        ? basePropertyValue * (1 - waveDiscount / 100)
+        : basePropertyValue;
 
     let tax = 0;
-    if (!reInputs.capitalGainsTaxExempt) {
-      tax = Math.max(0, propertyValue - taxBasis) * 0.25;
+    if (reInputs.capitalGainsTaxAuto === false) {
+      tax = Math.max(0, reInputs.capitalGainsTaxManual ?? 0);
+    } else if (!reInputs.capitalGainsTaxExempt) {
+      const indexedBasis =
+        nominalPurchaseBasis * Math.pow(1 + Math.max(0, annualInflation) / 100, totalYearsFromStart);
+      const effBasis = Math.max(nominalPurchaseBasis, indexedBasis) + sellingCosts;
+      tax = Math.max(0, propertyValue - effBasis) * 0.25;
     }
-    const cashIfSold = propertyValue - balance - gapBal - reInputs.sellingCosts - tax;
+
+    const cashIfSold = propertyValue - balance - gapBal - sellingCosts - tax;
     const holdNetProfit =
       cashIfSold +
       cumNetRent -
@@ -931,6 +1178,9 @@ export function simulateHoldVsSell(
       netRentalFlow,
     });
   }
+
+  const tradingFeePercent = getEffectiveTradingFeePercent(invInputs);
+  const customTax = getCustomTaxConfig(invInputs);
 
   const computeSellAndInvestProfitAt = (targetRentalMonth: number): number => {
     if (targetRentalMonth <= legalExitMonthsFromHandover) {
@@ -952,9 +1202,10 @@ export function simulateHoldVsSell(
       flows,
       invInputs.expectedAnnualReturn,
       invInputs.annualManagementFee,
-      0,
+      tradingFeePercent,
       invInputs.taxTrack,
-      invInputs.annualInflation
+      annualInflation,
+      customTax
     );
 
     const marketGain = invested.netFinalBalanceNominal - (flows[0] + extraOutOfPocketInvested);
@@ -1038,3 +1289,5 @@ export function simulateHoldVsSell(
     selectedHorizonRow,
   };
 }
+
+export const simulateHoldVsSell = calculateHoldVsSell;

@@ -1,8 +1,22 @@
+import {
+  DEFAULT_RE_EXPENSES_2026,
+  ISRAELI_CAPITAL_GAINS_TAX,
+  ISRAELI_MACRO,
+  ISRAELI_RISK_PROFILES_2026,
+  MACRO_BENCHMARK_SNAPSHOT,
+  RentalTaxTrackUsed,
+  RiskProfilePreset,
+} from '../config/israeliBenchmarks';
+
+export { MACRO_BENCHMARK_SNAPSHOT };
+export type { RentalTaxTrackUsed, RiskProfilePreset };
+
 export type GraceMode = 'none' | 'partial' | 'full';
 export type SalePriceMode = 'appreciation' | 'manual';
 export type TaxTrack = 'real25' | 'nominal15' | 'exempt';
 export type ScheduleMode = 'contract' | 'even';
 export type GapFundingMode = 'family' | 'loan';
+export type BuyerLawyerMode = 'percent' | 'fixed';
 export type HoldHorizonYears = 10 | 15 | 20 | 30;
 export type DepositStepTimingType = 'year' | 'month';
 export type DepositStepMode = 'add' | 'set';
@@ -18,6 +32,16 @@ export type RiskProfileId =
 export type ComparisonMode = 'mirror' | 'custom';
 export type ActiveTab = 'realEstate' | 'investment' | 'comparison';
 export type LegalSaleRuleTriggered = 'lottery7' | 'key5' | 'manual';
+
+export interface GlobalSimulationSettings {
+  showRealValues: boolean;
+  annualInflation: number;
+}
+
+export const DEFAULT_GLOBAL_SETTINGS: GlobalSimulationSettings = {
+  showRealValues: false,
+  annualInflation: ISRAELI_MACRO.defaultInflationPercent,
+};
 
 export interface DepositStepUpRule {
   id: string;
@@ -71,6 +95,9 @@ export interface HouseholdExpenses {
   miscExpenses: number;
 }
 
+/**
+ * Legacy grouped breakdown retained for backward compatibility with older saved scenarios.
+ */
 export interface AncillaryBreakdown {
   indexCost: number;
   legalAdvisorCost: number;
@@ -99,11 +126,36 @@ export interface RealEstateInputs {
   monthlyInsurance: number;
   graceMode: GraceMode;
 
-  // Upgrade C: 45-Day Upfront Cash Gap & Funding Selector
-  signingDayFees: number; // default 20,000 ILS (part of total ancillary costs)
+  // 45-Day Upfront Cash Gap Funding
   gapFundingMode: GapFundingMode; // 'family' (default) | 'loan'
   gapLoanInterestRate: number; // default 6.5%
   gapLoanTermYears: number; // default 5 years (60 months)
+
+  // Itemized Purchase & Signing Fees (counted ONCE in 45-day cash requirement)
+  isSingleHome: boolean; // default true (2026 single-home Purchase Tax brackets)
+  purchaseTaxAuto: boolean; // default true
+  purchaseTaxManual: number; // manual override ILS when purchaseTaxAuto=false
+  buyerLawyerMode: BuyerLawyerMode; // 'percent' (default 0.5% + 18% VAT) | 'fixed'
+  buyerLawyerPercent: number; // default 0.5 (%)
+  buyerLawyerIncludeVat: boolean; // default true (+18% VAT)
+  buyerLawyerFixed: number; // editable fixed ILS when buyerLawyerMode='fixed'
+  contractorLawyerCost: number; // default 6,200 ILS (incl. 18% VAT)
+  mortgageAdvisorCost: number; // default 7,000 ILS
+  bankAppraisalNotaryCost: number; // default 3,500 ILS (appraisal, bank file, notary, Tabu/pledge)
+
+  // Itemized Handover & Later Ancillary Costs (counted ONCE in laterAncillaryCosts)
+  autoCalculateMadad: boolean; // default true
+  annualMadadRate: number; // default 2.5%
+  manualMadadCost: number; // manual override ILS when autoCalculateMadad=false
+  utilitiesConnectionCost: number; // default 5,000 ILS (electricity, water, gas meters)
+  homeInspectionCost: number; // default 2,000 ILS (בדק בית)
+  rentalFitOutCost: number; // default 35,000 ILS (AC, screens, lighting, showers)
+
+  // Legacy fields retained only for backwards compatibility on saved scenarios
+  signingDayFees?: number;
+  ancillaryCosts: number;
+  ancillaryBreakdown: AncillaryBreakdown;
+  useAncillaryBreakdown: boolean;
 
   // Household Cash Flow
   netIncome: number;
@@ -117,35 +169,34 @@ export interface RealEstateInputs {
   tempExpenseMonths: number;
   otherLoans: number;
 
-  // Rental, Madad, Ancillary & Exit
+  // Rental, Rental Tax & Exit
   lotteryDate: string;
   autoLegalSaleRule: boolean;
   rentalMonths: number;
   expectedRent: number;
   vacancyRate: number;
+  autoRentalTax: boolean; // default true (Israeli 5,654 ceiling optimal min(10% flat, partial 31%))
+  manualMonthlyRentalTax: number; // manual override ILS/month when autoRentalTax=false
   handoverSoftnessEnabled: boolean;
   handoverSoftnessDiscountPercent: number;
   handoverSoftnessExtraVacantMonths: number;
   salePriceWaveDiscountPercent: number;
   holdRentGrowthRate: number;
   holdHorizonYears: HoldHorizonYears;
-  autoCalculateMadad: boolean;
-  annualMadadRate: number;
-  ancillaryCosts: number;
-  ancillaryBreakdown: AncillaryBreakdown;
-  useAncillaryBreakdown: boolean;
   salePriceMode: SalePriceMode;
   annualAppreciation: number;
   manualSalePrice: number;
-  sellingCosts: number; // Upgrade A: default 35,000 ILS
-  capitalGainsTaxExempt: boolean;
+  sellingCosts: number; // default 35,000 ILS
+  capitalGainsTaxExempt: boolean; // default true (single home >= 18m post-key)
+  capitalGainsTaxAuto: boolean; // default true (25% real tax on net gain when not exempt)
+  capitalGainsTaxManual: number; // manual override ILS when capitalGainsTaxAuto=false
 }
 
 export interface InvestmentInputs {
   initialLumpSum: number;
   monthlyContribution: number;
   depositStepUps: DepositStepUpRule[];
-  annualEscalatorPercent: number; // kept at 0 internally (removed from UI)
+  annualEscalatorPercent: number; // kept at 0 internally
   futureStepUpAmount: number;
   futureStepUpMonth: number;
   horizonYears: number;
@@ -153,8 +204,12 @@ export interface InvestmentInputs {
   expectedAnnualReturn: number;
   volatilityRange: number;
   annualManagementFee: number;
-  depositFee: number; // kept at 0 internally (removed from UI)
+  tradingFeePercent: number; // default 0% (editable for self-directed trading accounts)
+  depositFee: number; // legacy alias kept at 0 internally
   taxTrack: TaxTrack;
+  customTaxRateEnabled: boolean; // default false (uses legal taxTrack); true allows custom %
+  customTaxRatePercent: number; // default 25%
+  customTaxIsReal: boolean; // default true (CPI-indexed)
   annualInflation: number;
   showRealValues: boolean; // synced with global showRealValues
 }
@@ -163,7 +218,7 @@ export interface SimulatorState {
   realEstate: RealEstateInputs;
   investment: InvestmentInputs;
   comparisonMode: ComparisonMode;
-  showRealValues: boolean; // Upgrade B: Global Nominal / Real Purchasing Power toggle
+  showRealValues: boolean;
 }
 
 export interface SavedScenario {
@@ -186,7 +241,11 @@ export interface RealEstateMonthRow {
   mortgagePayment: number;
   insurancePaid: number;
   gapLoanPayment: number;
-  effectiveRent: number;
+  gapLoanInterestPaid: number;
+  grossRentBeforeVacancy: number;
+  vacancyAndSoftnessLoss: number;
+  rentalTaxPaid: number;
+  effectiveRent: number; // net rent AFTER vacancy, softness & rental tax
   householdIncome: number;
   householdExpenses: number;
   disposableCashFlow: number;
@@ -241,6 +300,31 @@ export interface HoldVsSellSummary {
   selectedHorizonRow: HoldHorizonRow;
 }
 
+export interface RealEstateDeductionsBreakdown {
+  purchaseTax: number;
+  buyerLawyerCost: number;
+  contractorLawyerCost: number;
+  mortgageAdvisorCost: number;
+  bankAppraisalNotaryCost: number;
+  totalUpfrontSigningFees: number;
+  madadCost: number;
+  utilitiesConnectionCost: number;
+  homeInspectionCost: number;
+  rentalFitOutCost: number;
+  totalLaterAncillaryCosts: number;
+  totalAncillaryCosts: number;
+  totalConstructionInterest: number;
+  totalRentalMortgageInterest: number;
+  totalMortgageInterest: number;
+  totalMortgageInsurance: number;
+  totalGapLoanInterest: number;
+  totalRentalVacancyAndMaintenance: number;
+  totalRentalIncomeTax: number;
+  sellingCosts: number;
+  capitalGainsTax: number;
+  totalAllExpensesAndTaxes: number;
+}
+
 export interface RealEstateSummary {
   rows: RealEstateMonthRow[];
   effectiveConstructionMonths: number;
@@ -249,17 +333,20 @@ export interface RealEstateSummary {
   totalYears: number;
   computedMilestones: ComputedMilestoneRow[];
   totalAutoMadad: number;
+  effectiveMadadCost: number;
   effectiveAncillaryCosts: number;
-  signingDayFees: number;
-  laterAncillaryCosts: number;
-  // Upgrade C: 45-Day Cash Gap Metrics
+  signingDayFees: number; // exact sum of upfront purchase/signing fees (zero double-count)
+  laterAncillaryCosts: number; // exact sum of Madad + utilities + inspection + fit-out
+  deductions: RealEstateDeductionsBreakdown;
+  // 45-Day Cash Gap Metrics
   first45DaysContractDue: number;
   total45DayCashNeeded: number;
   upfront20PercentRequired: number;
-  upfrontEquityGap: number; // total45DayCashNeeded - effectiveInitialEquity
+  upfrontEquityGap: number;
   gapFundingMode: GapFundingMode;
   gapLoanMonthlyPayment: number;
   totalGapLoanPaymentsMade: number;
+  totalGapLoanInterestPaid: number;
   remainingGapDebtAtExit: number;
   totalMortgageDrawn: number;
   // Survival Metrics
@@ -279,6 +366,7 @@ export interface RealEstateSummary {
   firstMajorTrancheDateLabel: string | null;
   effectiveMortgageAmount: number;
   effectiveInitialEquity: number;
+  equityUsedUpfront: number;
   cushionMonthlyPaymentDelta: number;
   builtInDiscount: number;
   ltvContract: number;
@@ -292,18 +380,25 @@ export interface RealEstateSummary {
   capitalGainsTax: number;
   cashFromSale: number;
   totalConstructionInterest: number;
+  totalRentalMortgageInterest: number;
   totalConstructionMortgagePaid: number;
   totalConstructionInsurance: number;
   totalRentalMortgagePaid: number;
   totalRentalInsurance: number;
-  totalNetRentReceived: number;
+  totalGrossRentBeforeVacancy: number;
+  totalRentalVacancyAndMaintenance: number;
+  totalRentalTaxPaid: number;
+  monthlyRentalTaxAverage: number;
+  rentalTaxTrackUsed: RentalTaxTrackUsed;
+  totalNetRentReceived: number; // strictly AFTER vacancy, softness & rental tax
   totalRentalNetGap: number;
   monthlyRentalNetGap: number;
   fullMonthlyMortgagePayment: number;
   peakConstructionPayment: number;
   totalMortgageAndInsurancePaid: number;
   totalOutOfPocket: number;
-  netProfit: number;
+  netProfit: number; // Nominal true NET profit after EVERY expense & tax
+  netProfitReal: number; // Deflated to 2026 purchasing power
   totalRoiPercent: number;
   annualizedIrrPercent: number;
   effectiveBankIncome: number;
@@ -360,14 +455,31 @@ export interface DepositIncreaseImpact {
   stepUpYears: number[];
 }
 
+export interface InvestmentDeductionsBreakdown {
+  directManagementFeesPaid: number;
+  managementFeeDrag: number; // exact cumulative fee drag vs. 0% management fee baseline
+  tradingFeesPaid: number; // buy + sell trading/brokerage commissions
+  tradingFeeDrag: number; // exact drag vs 0% trading fee baseline
+  estimatedTaxAtExit: number;
+  totalFeeAndTaxDeductions: number; // managementFeeDrag + tradingFeeDrag + estimatedTaxAtExit (or direct + tax)
+  totalDirectFeesAndTax: number; // directManagementFeesPaid + tradingFeesPaid + estimatedTaxAtExit
+  taxTrackLabel: string;
+}
+
 export interface InvestmentSummary {
   years: InvestmentYearRow[];
   months: InvestmentMonthPoint[];
   totalDeposited: number;
   indexedCostBasis: number;
   grossFinalBalance: number;
-  totalFeesPaid: number;
+  grossZeroFeeBalance: number;
+  totalFeesPaid: number; // direct management fees + trading fees
+  managementFeesPaid: number;
+  managementFeeDrag: number; // exact compounding drag vs. 0% management fee baseline
+  tradingFeesPaid: number;
+  tradingFeeDrag: number;
   estimatedTaxAtExit: number;
+  deductions: InvestmentDeductionsBreakdown;
   netFinalBalanceNominal: number;
   netFinalBalanceReal: number;
   netProfitNominal: number;
@@ -376,6 +488,7 @@ export interface InvestmentSummary {
   pessimisticFinalNet: number;
   optimisticFinalNet: number;
   annualizedNetCagr: number;
+  hishtalmutShortHorizonWarning: boolean;
   increaseImpact: DepositIncreaseImpact;
 }
 
@@ -394,16 +507,26 @@ export interface SensitivityCell {
   stockProfit: number;
   difference: number;
   winner: 'realEstate' | 'capitalMarket' | 'tie';
+  realEstateProfitReal: number;
+  stockProfitReal: number;
+  differenceReal: number;
+  winnerReal: 'realEstate' | 'capitalMarket' | 'tie';
 }
 
 export interface ComparisonSummary {
   mode: ComparisonMode;
-  realEstateNetProfit: number;
-  capitalMarketNetProfit: number;
+  realEstateNetProfit: number; // SSOT exact match with RealEstateSummary.netProfit
+  realEstateNetProfitReal: number; // SSOT exact match with RealEstateSummary.netProfitReal
+  capitalMarketNetProfit: number; // SSOT exact match with InvestmentSummary.netProfitNominal in custom mode
+  capitalMarketNetProfitReal: number; // SSOT exact match with InvestmentSummary.netProfitReal in custom mode
   winner: 'realEstate' | 'capitalMarket' | 'tie';
+  winnerReal: 'realEstate' | 'capitalMarket' | 'tie';
   profitGap: number;
+  profitGapReal: number;
   breakEvenStockReturn: number | null;
-  flipSalePriceDropPercent: number; // % drop in sale price before decision flips (RE matches CM)
+  breakEvenStockReturnReal: number | null;
+  flipSalePriceDropPercent: number;
+  flipSalePriceDropPercentReal: number;
   realEstateOutOfPocket: number;
   capitalMarketOutOfPocket: number;
   realEstateExitValue: number;
@@ -411,7 +534,11 @@ export interface ComparisonSummary {
   realEstateIrr: number;
   capitalMarketIrr: number;
   realEstateTax: number;
+  realEstateTotalExpensesAndTaxes: number;
   capitalMarketTax: number;
+  capitalMarketManagementFeeDrag: number;
+  capitalMarketTradingFees: number;
+  capitalMarketTotalDeductions: number;
   timeline: ComparisonPoint[];
   sensitivityMatrix: SensitivityCell[][];
   appreciationRates: number[];
@@ -493,6 +620,32 @@ export const DEFAULT_CONTRACT_MILESTONES: ContractMilestone[] = [
   },
 ];
 
+export const DEFAULT_REAL_ESTATE_EXPENSE_FIELDS = {
+  isSingleHome: DEFAULT_RE_EXPENSES_2026.isSingleHome,
+  purchaseTaxAuto: DEFAULT_RE_EXPENSES_2026.purchaseTaxAuto,
+  purchaseTaxManual: DEFAULT_RE_EXPENSES_2026.purchaseTaxManual,
+  buyerLawyerMode: DEFAULT_RE_EXPENSES_2026.buyerLawyerMode,
+  buyerLawyerPercent: DEFAULT_RE_EXPENSES_2026.buyerLawyerPercent,
+  buyerLawyerIncludeVat: DEFAULT_RE_EXPENSES_2026.buyerLawyerIncludeVat,
+  buyerLawyerFixed: DEFAULT_RE_EXPENSES_2026.buyerLawyerFixed,
+  contractorLawyerCost: DEFAULT_RE_EXPENSES_2026.contractorLawyerCost,
+  mortgageAdvisorCost: DEFAULT_RE_EXPENSES_2026.mortgageAdvisorCost,
+  bankAppraisalNotaryCost: DEFAULT_RE_EXPENSES_2026.bankAppraisalNotaryCost,
+  autoCalculateMadad: true,
+  annualMadadRate: ISRAELI_MACRO.defaultMadadRatePercent,
+  manualMadadCost: 31_500,
+  utilitiesConnectionCost: DEFAULT_RE_EXPENSES_2026.utilitiesConnectionCost,
+  homeInspectionCost: DEFAULT_RE_EXPENSES_2026.homeInspectionCost,
+  rentalFitOutCost: DEFAULT_RE_EXPENSES_2026.rentalFitOutCost,
+  autoRentalTax: DEFAULT_RE_EXPENSES_2026.autoRentalTax,
+  manualMonthlyRentalTax: DEFAULT_RE_EXPENSES_2026.manualMonthlyRentalTax,
+  sellingCosts: DEFAULT_RE_EXPENSES_2026.sellingCosts,
+  capitalGainsTaxExempt: true,
+  capitalGainsTaxAuto: true,
+  capitalGainsTaxManual: 0,
+  monthlyInsurance: 200,
+} as const;
+
 export const DEFAULT_REAL_ESTATE_INPUTS: RealEstateInputs = {
   scheduleMode: 'contract',
   contractSigningDate: '2026-12-22',
@@ -510,15 +663,23 @@ export const DEFAULT_REAL_ESTATE_INPUTS: RealEstateInputs = {
   mortgageAmount: 1_500_000,
   syncEquityMortgage: true,
   cashCushion: 0,
-  annualInterestRate: 4.7,
+  annualInterestRate: ISRAELI_MACRO.defaultMortgageRatePercent,
   loanTermYears: 30,
-  monthlyInsurance: 200,
   graceMode: 'partial',
 
-  signingDayFees: 20_000,
   gapFundingMode: 'family',
   gapLoanInterestRate: 6.5,
   gapLoanTermYears: 5,
+
+  ...DEFAULT_REAL_ESTATE_EXPENSE_FIELDS,
+
+  ancillaryCosts: 100_742,
+  ancillaryBreakdown: {
+    indexCost: 31_500,
+    legalAdvisorCost: 27_320,
+    acEquipmentCost: 42_000,
+  },
+  useAncillaryBreakdown: true,
 
   netIncome: 27_000,
   separateBankIncome: true,
@@ -553,20 +714,9 @@ export const DEFAULT_REAL_ESTATE_INPUTS: RealEstateInputs = {
   salePriceWaveDiscountPercent: 0,
   holdRentGrowthRate: 2.5,
   holdHorizonYears: 20,
-  autoCalculateMadad: true,
-  annualMadadRate: 2.5,
-  ancillaryCosts: 130_000,
-  ancillaryBreakdown: {
-    indexCost: 65_000,
-    legalAdvisorCost: 35_000,
-    acEquipmentCost: 30_000,
-  },
-  useAncillaryBreakdown: false,
   salePriceMode: 'appreciation',
   annualAppreciation: 2.0,
   manualSalePrice: 2_590_000,
-  sellingCosts: 35_000,
-  capitalGainsTaxExempt: true,
 };
 
 export const DEFAULT_INVESTMENT_INPUTS: InvestmentInputs = {
@@ -581,9 +731,13 @@ export const DEFAULT_INVESTMENT_INPUTS: InvestmentInputs = {
   expectedAnnualReturn: 9.0,
   volatilityRange: 4.0,
   annualManagementFee: 0.25,
+  tradingFeePercent: ISRAELI_CAPITAL_GAINS_TAX.defaultTradingFeePercent,
   depositFee: 0,
   taxTrack: 'real25',
-  annualInflation: 2.5,
+  customTaxRateEnabled: false,
+  customTaxRatePercent: 25,
+  customTaxIsReal: true,
+  annualInflation: ISRAELI_MACRO.defaultInflationPercent,
   showRealValues: false,
 };
 
@@ -594,123 +748,4 @@ export const DEFAULT_SIMULATOR_STATE: SimulatorState = {
   showRealValues: false,
 };
 
-export interface RiskProfilePreset {
-  id: RiskProfileId;
-  tier: 'core' | 'secondary';
-  label: string;
-  shortLabel: string;
-  returnRate: number;
-  volatility: number;
-  managementFee: number;
-  defaultTaxTrack: TaxTrack;
-  taxNote?: string;
-  basisTooltip: string;
-}
-
-export const RISK_PROFILES: RiskProfilePreset[] = [
-  // 5 Core Cards
-  {
-    id: 'moneyMarket',
-    tier: 'core',
-    label: 'קרן כספית / סולידי',
-    shortLabel: 'קרן כספית / סולידי',
-    returnRate: 3.3,
-    volatility: 0.5,
-    managementFee: 0.15,
-    defaultTaxTrack: 'real25',
-    taxNote: 'בקרן כספית המס הוא 25% ריאלי מעל האינפלציה; בפיקדון בנקאי לא צמוד 15% נומינלי.',
-    basisTooltip: 'נגזר מריבית בנק ישראל (3.25%, דצמבר 2026) בניכוי דמי ניהול אופייניים.',
-  },
-  {
-    id: 'general',
-    tier: 'core',
-    label: 'מסלול כללי',
-    shortLabel: 'מסלול כללי',
-    returnRate: 6.8,
-    volatility: 2.0,
-    managementFee: 0.6,
-    defaultTaxTrack: 'real25',
-    basisTooltip:
-      'המסלול הנפוץ בישראל (~35%–45% מניות + אג"ח). ממוצע 5 שנים בגמל-נט (נוב׳ 2026): כ-7.0%–7.4% שנתי; הנחת תכנון שמרנית: 6.8%.',
-  },
-  {
-    id: 'generalEquity',
-    tier: 'core',
-    label: 'מניות כללי / עולמי',
-    shortLabel: 'מניות כללי / עולמי',
-    returnRate: 8.5,
-    volatility: 3.5,
-    managementFee: 0.35,
-    defaultTaxTrack: 'real25',
-    basisTooltip:
-      'שילוב בנצ׳מרק מניות מנוהל ומדד מניות עולמי מפוזר (MSCI World / ACWI). ממוצע תכנון ארוך טווח ~8.5% נומינלי.',
-  },
-  {
-    id: 'sp500',
-    tier: 'core',
-    label: 'S&P 500',
-    shortLabel: 'S&P 500',
-    returnRate: 9.0,
-    volatility: 4.0,
-    managementFee: 0.25,
-    defaultTaxTrack: 'real25',
-    basisTooltip:
-      '500 החברות הגדולות בארה"ב (חשוף לדולר/שקל). ממוצע היסטורי רב-שנתי ~9%–10% נומינלי (גמל-נט נוב׳ 2026: ~12% שנתי ב-5 שנים).',
-  },
-  {
-    id: 'custom',
-    tier: 'core',
-    label: 'מותאם אישית',
-    shortLabel: 'מותאם אישית',
-    returnRate: 9.0,
-    volatility: 4.0,
-    managementFee: 0.25,
-    defaultTaxTrack: 'real25',
-    basisTooltip: 'שליטה ידנית מלאה בתשואה, בתנודתיות, בדמי הניהול ובמסלול המס.',
-  },
-  // 3 Niche Secondary Tracks (inside compact dropdown)
-  {
-    id: 'bonds25',
-    tier: 'secondary',
-    label: 'סולידי אג"ח (עד 25% מניות)',
-    shortLabel: 'סולידי אג"ח',
-    returnRate: 4.5,
-    volatility: 1.5,
-    managementFee: 0.55,
-    defaultTaxTrack: 'real25',
-    basisTooltip:
-      'מבוסס נתוני גמל-נט (נובמבר 2026): מסלולי אג"ח עם עד 25% מניות סביב 4.5%–5% לטווח ארוך.',
-  },
-  {
-    id: 'halacha',
-    tier: 'secondary',
-    label: 'מסלול הלכה (כשר)',
-    shortLabel: 'מסלול הלכה',
-    returnRate: 6.3,
-    volatility: 2.2,
-    managementFee: 0.6,
-    defaultTaxTrack: 'real25',
-    basisTooltip:
-      'מבוסס נתוני גמל-נט (נוב׳ 2026): ממוצע 5 שנים בקופות גמל להשקעה מסלול הלכה ~6.3% שנתי.',
-  },
-  {
-    id: 'nasdaq100',
-    tier: 'secondary',
-    label: 'נאסד"ק 100 / טכנולוגיה',
-    shortLabel: 'נאסד"ק 100',
-    returnRate: 10.5,
-    volatility: 5.5,
-    managementFee: 0.3,
-    defaultTaxTrack: 'real25',
-    basisTooltip:
-      'חשיפה מרוכזת לחברות צמיחה וטכנולוגיה. פוטנציאל תשואה גבוה לצד תנודתיות וירידות חדות במיוחד.',
-  },
-];
-
-export const MACRO_BENCHMARK_SNAPSHOT = {
-  updatedLabel: 'דצמבר 2026',
-  boiRate: '3.25%',
-  primeRate: '4.75%',
-  inflationTarget: '1%–3% (ברירת מחדל: 2.5%)',
-  gemelNetDate: 'גמל-נט נובמבר 2026',
-};
+export const RISK_PROFILES: RiskProfilePreset[] = ISRAELI_RISK_PROFILES_2026;

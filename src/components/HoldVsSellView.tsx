@@ -21,6 +21,7 @@ import { SliderInput } from './SliderInput';
 
 interface HoldVsSellViewProps {
   holdSummary: HoldVsSellSummary;
+  constructionYears: number;
   rentGrowthRate: number;
   selectedHorizon: HoldHorizonYears;
   onRentGrowthChange: (val: number) => void;
@@ -33,6 +34,7 @@ interface HoldVsSellViewProps {
 
 export const HoldVsSellView: React.FC<HoldVsSellViewProps> = ({
   holdSummary,
+  constructionYears,
   rentGrowthRate,
   selectedHorizon,
   onRentGrowthChange,
@@ -45,7 +47,7 @@ export const HoldVsSellView: React.FC<HoldVsSellViewProps> = ({
   const trackLabel =
     RISK_PROFILES.find((p) => p.id === stockTrackId)?.shortLabel ?? 'שוק ההון';
   const defl = (val: number, yrsFromHandover: number) =>
-    deflateToToday(val, yrsFromHandover + 2.75, annualInflation, showRealValues);
+    deflateToToday(val, yrsFromHandover + constructionYears, annualInflation, showRealValues);
 
   const sel = holdSummary.selectedHorizonRow;
   const diff = defl(sel.differenceHoldMinusSell, sel.yearsFromHandover);
@@ -55,6 +57,8 @@ export const HoldVsSellView: React.FC<HoldVsSellViewProps> = ({
     ...pt,
     holdNetWealth: Math.round(defl(pt.holdNetWealth, pt.yearFromHandover)),
     sellAndInvestNetWealth: Math.round(defl(pt.sellAndInvestNetWealth, pt.yearFromHandover)),
+    monthlyRent: Math.round(defl(pt.monthlyRent, pt.yearFromHandover)),
+    monthlyMortgageAndIns: Math.round(defl(pt.monthlyMortgageAndIns, pt.yearFromHandover)),
   }));
 
   const horizons: { val: HoldHorizonYears; label: string }[] = [
