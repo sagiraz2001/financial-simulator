@@ -341,3 +341,87 @@ export const MACRO_BENCHMARK_SNAPSHOT = {
   inflationTarget: ISRAELI_MACRO.inflationTargetLabel,
   gemelNetDate: 'גמל-נט נובמבר 2026',
 } as const;
+
+export const DEFAULT_APARTMENT_SPECS_2026 = {
+  apartmentRooms: 5,
+  apartmentBuiltSqm: 125,
+  apartmentBalconySqm: 15,
+  apartmentParkingSpots: 1,
+  apartmentHasStorage: true,
+} as const;
+
+/**
+ * Verified December 2026 Parametric Market Benchmark Anchor Data (Kiryat Gat):
+ * - Carmi Gat (Yadata / Yad2 / Doortodoor / Dorin.app, Nov–Dec 2026)
+ * - HaPrachim Modern 2015+ (Israel Tax Authority / Bizportal 2025–2026 deals + Doortodoor / Yad2 Dec 2026)
+ * Baseline includes 1 parking spot & 12 m² sun balcony.
+ */
+export const NEIGHBORHOOD_BENCHMARKS_2026 = {
+  asOfLabelHe: 'דצמבר 2026',
+  baselineBalconySqm: 12,
+  baselineParkingSpots: 1,
+  carmiGat: {
+    id: 'carmiGat' as const,
+    nameHe: 'כרמי גת',
+    weight: 0.5,
+    salePerBuiltSqmByRooms: {
+      3: 19_100,
+      4: 18_950,
+      5: 18_050,
+      6: 18_000,
+    } as Record<3 | 4 | 5 | 6, number>,
+    rentPerBuiltSqmByRooms: {
+      3: 47,
+      4: 47,
+      5: 45,
+      6: 43,
+    } as Record<3 | 4 | 5 | 6, number>,
+  },
+  haPrachimModern: {
+    id: 'haPrachimModern' as const,
+    nameHe: 'הפרחים (בנייה חדשה 2015+)',
+    weight: 0.5,
+    salePerBuiltSqmByRooms: {
+      3: 18_800,
+      4: 18_800,
+      5: 18_750,
+      6: 18_500,
+    } as Record<3 | 4 | 5 | 6, number>,
+    rentPerBuiltSqmByRooms: {
+      3: 45,
+      4: 45,
+      5: 45.5,
+      6: 43.5,
+    } as Record<3 | 4 | 5 | 6, number>,
+  },
+  adjustments: {
+    balconySaleFactorOfBuiltSqm: 0.35,
+    balconyRentPerSqm: 15,
+    balconyRentDeltaMin: -12,
+    balconyRentDeltaMax: 30,
+    parkingSaleDelta: {
+      0: -70_000,
+      1: 0,
+      2: 60_000,
+    } as Record<0 | 1 | 2, number>,
+    parkingRentDelta: {
+      0: -250,
+      1: 0,
+      2: 200,
+    } as Record<0 | 1 | 2, number>,
+    storageSaleDeltaTrue: 25_000,
+    storageSaleDeltaFalse: -25_000,
+    storageRentDeltaTrue: 100,
+    storageRentDeltaFalse: -100,
+  },
+  rangeMultipliers: {
+    saleLow: 0.94,
+    saleHigh: 1.05,
+    rentLow: 0.93,
+    rentHigh: 1.07,
+  },
+  rounding: {
+    saleStep: 5_000,
+    rentStep: 50,
+  },
+} as const;

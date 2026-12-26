@@ -35,6 +35,7 @@ import {
   RealEstateSummary,
 } from '../types/simulator';
 import {
+  DEFAULT_APARTMENT_SPECS_2026,
   DEFAULT_RE_EXPENSES_2026,
   DEFAULT_RE_MARKET_BENCHMARKS_2026,
   ISRAELI_MACRO,
@@ -447,6 +448,182 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               badgeVariant={summary.builtInDiscount >= 0 ? 'emerald' : 'amber'}
               tooltip="שווי דירה דומה בשוק החופשי כיום."
             />
+
+            {/* Reference-only Apartment Specifications (for Neighborhood Benchmark) */}
+            <div
+              data-testid="apartment-specs-panel"
+              className="p-3.5 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-3"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-bold text-slate-800">
+                      מפרט הדירה (לחישוב בנצ׳מרק שכונות סמוכות)
+                    </span>
+                    <ResetDefaultButton
+                      isModified={
+                        inputs.apartmentRooms !== DEFAULT_APARTMENT_SPECS_2026.apartmentRooms ||
+                        inputs.apartmentBuiltSqm !==
+                          DEFAULT_APARTMENT_SPECS_2026.apartmentBuiltSqm ||
+                        inputs.apartmentBalconySqm !==
+                          DEFAULT_APARTMENT_SPECS_2026.apartmentBalconySqm ||
+                        inputs.apartmentParkingSpots !==
+                          DEFAULT_APARTMENT_SPECS_2026.apartmentParkingSpots ||
+                        inputs.apartmentHasStorage !==
+                          DEFAULT_APARTMENT_SPECS_2026.apartmentHasStorage
+                      }
+                      onReset={() =>
+                        onChange({
+                          ...inputs,
+                          ...DEFAULT_APARTMENT_SPECS_2026,
+                        })
+                      }
+                      tooltip="איפוס מפרט לדיפולט (5 חד׳, 125 מ״ר)"
+                      compact
+                    />
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    נתוני ייחוס לבנצ׳מרק בלבד — אינם משנים אוטומטית את חישובי הסימולטור
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {/* 1. Rooms */}
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-slate-700 block">
+                    מספר חדרים
+                  </label>
+                  <div className="grid grid-cols-7 gap-1 p-1 bg-slate-100/90 rounded-xl">
+                    {[3, 3.5, 4, 4.5, 5, 5.5, 6].map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => update('apartmentRooms', r)}
+                        className={`py-1 text-[11px] font-semibold rounded-lg tabular-nums cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all ${
+                          inputs.apartmentRooms === r
+                            ? 'bg-white text-indigo-700 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+                        }`}
+                      >
+                        {r}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 2 & 3: Built Sqm + Balcony Sqm */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="spec-built-sqm"
+                      className="text-[11px] font-semibold text-slate-700 block"
+                    >
+                      שטח בנוי (מ״ר)
+                    </label>
+                    <input
+                      id="spec-built-sqm"
+                      type="number"
+                      min={60}
+                      max={220}
+                      step={1}
+                      dir="ltr"
+                      value={inputs.apartmentBuiltSqm}
+                      onChange={(e) => {
+                        const parsed = Number(e.target.value);
+                        if (!Number.isFinite(parsed)) return;
+                        update('apartmentBuiltSqm', Math.min(220, Math.max(0, parsed)));
+                      }}
+                      onBlur={() =>
+                        update(
+                          'apartmentBuiltSqm',
+                          Math.min(220, Math.max(60, Math.round(inputs.apartmentBuiltSqm || 60)))
+                        )
+                      }
+                      className="w-full text-xs font-bold tabular-nums px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-left focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="spec-balcony-sqm"
+                      className="text-[11px] font-semibold text-slate-700 block"
+                    >
+                      מרפסת שמש (מ״ר)
+                    </label>
+                    <input
+                      id="spec-balcony-sqm"
+                      type="number"
+                      min={0}
+                      max={100}
+                      step={1}
+                      dir="ltr"
+                      value={inputs.apartmentBalconySqm}
+                      onChange={(e) => {
+                        const parsed = Number(e.target.value);
+                        if (!Number.isFinite(parsed)) return;
+                        update('apartmentBalconySqm', Math.min(100, Math.max(0, parsed)));
+                      }}
+                      onBlur={() =>
+                        update(
+                          'apartmentBalconySqm',
+                          Math.min(100, Math.max(0, Math.round(inputs.apartmentBalconySqm || 0)))
+                        )
+                      }
+                      className="w-full text-xs font-bold tabular-nums px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-left focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                {/* 4 & 5: Parking + Storage */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      מספר חניות
+                    </label>
+                    <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100/90 rounded-xl">
+                      {[0, 1, 2].map((p) => (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => update('apartmentParkingSpots', p)}
+                          className={`py-1 text-[11px] font-semibold rounded-lg tabular-nums cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all ${
+                            inputs.apartmentParkingSpots === p
+                              ? 'bg-white text-indigo-700 shadow-sm'
+                              : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+                          }`}
+                        >
+                          {p}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      מחסן
+                    </label>
+                    <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100/90 rounded-xl">
+                      {[
+                        { val: true, label: 'כן' },
+                        { val: false, label: 'לא' },
+                      ].map((opt) => (
+                        <button
+                          key={String(opt.val)}
+                          type="button"
+                          onClick={() => update('apartmentHasStorage', opt.val)}
+                          className={`py-1 text-[11px] font-semibold rounded-lg cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all ${
+                            inputs.apartmentHasStorage === opt.val
+                              ? 'bg-white text-indigo-700 shadow-sm'
+                              : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
 
             <div className="space-y-2.5">
               <SliderInput
@@ -2552,7 +2729,19 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
       </div>
 
       <div className="space-y-3">
-        <MaaravaProfileDrawer />
+        <MaaravaProfileDrawer
+          specs={{
+            rooms: inputs.apartmentRooms,
+            builtSqm: inputs.apartmentBuiltSqm,
+            balconySqm: inputs.apartmentBalconySqm,
+            parkingSpots: inputs.apartmentParkingSpots,
+            hasStorage: inputs.apartmentHasStorage,
+          }}
+          currentMarketValue={inputs.marketValue}
+          currentExpectedRent={inputs.expectedRent}
+          onApplyMarketValue={(val) => update('marketValue', val)}
+          onApplyExpectedRent={(val) => update('expectedRent', val)}
+        />
         <MethodologyDrawer />
       </div>
     </div>

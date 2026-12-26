@@ -6,6 +6,7 @@
 - **Zero Drift Rule**: Tab 3 (`comparisonEngine.ts`), disclaimers (`NetProfitDisclaimer.tsx`), Excel (`exportExcel.ts`), and PDF (`PdfReportTemplate.tsx`) read directly from these SSOT results — never pre-expense or recomputed figures.
   - Tab 3 Real Estate Net Profit `===` Tab 1 Net Profit (`0 ₪` diff).
   - Tab 3 Custom Mode Market Net Profit `===` Tab 2 Net Profit (`0 ₪` diff).
+- **Neighborhood Benchmark (`src/utils/neighborhoodBenchmark.ts`)**: Reference-only Dec 2026 Carmi Gat & HaPrachim (2015+) parametric appraisal model driven by 5 apartment spec fields; never auto-alters simulator math unless the user clicks an explicit apply button.
 
 ## Mandatory Financial Invariants (NEVER Break)
 1. **8-Milestone Ma'arava Schedule & Madad**: Milestones sum to `100%` (`7%` signing, `13%` +45d, `5×14%`, `10%` Sep 2029; handover `15.09.2029`). Madad is `0%` on first `20%`, `50%` on remaining `80%`, capped at handover date.

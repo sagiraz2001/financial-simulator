@@ -220,6 +220,12 @@ export function mergeWithDefaults(parsed: Partial<SimulatorState> | null | unkno
     monthlyInsurance: finiteNum(re.monthlyInsurance, dRe.monthlyInsurance, 0),
     graceMode: enumVal(re.graceMode, VALID_GRACE_MODES, dRe.graceMode),
 
+    apartmentRooms: finiteNum(re.apartmentRooms, dRe.apartmentRooms, 3, 6),
+    apartmentBuiltSqm: finiteNum(re.apartmentBuiltSqm, dRe.apartmentBuiltSqm, 60, 220),
+    apartmentBalconySqm: finiteNum(re.apartmentBalconySqm, dRe.apartmentBalconySqm, 0, 100),
+    apartmentParkingSpots: finiteNum(re.apartmentParkingSpots, dRe.apartmentParkingSpots, 0, 2),
+    apartmentHasStorage: boolVal(re.apartmentHasStorage, dRe.apartmentHasStorage),
+
     gapFundingMode: enumVal(re.gapFundingMode, VALID_GAP_MODES, dRe.gapFundingMode),
     gapLoanInterestRate: finiteNum(re.gapLoanInterestRate, dRe.gapLoanInterestRate, 0, 30),
     gapLoanTermYears: finiteNum(re.gapLoanTermYears, dRe.gapLoanTermYears, 1, 30),

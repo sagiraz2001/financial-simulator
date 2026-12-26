@@ -1,4 +1,5 @@
 import {
+  DEFAULT_APARTMENT_SPECS_2026,
   DEFAULT_RE_EXPENSES_2026,
   DEFAULT_RE_MARKET_BENCHMARKS_2026,
   ISRAELI_CAPITAL_GAINS_TAX,
@@ -126,6 +127,13 @@ export interface RealEstateInputs {
   loanTermYears: number;
   monthlyInsurance: number;
   graceMode: GraceMode;
+
+  // Reference-only Apartment Specifications (for Neighborhood Benchmark; never auto-alter math)
+  apartmentRooms: number; // 3 | 3.5 | 4 | 4.5 | 5 | 5.5 | 6 (default 5)
+  apartmentBuiltSqm: number; // 60–220 (default 125)
+  apartmentBalconySqm: number; // 0–100 (default 15)
+  apartmentParkingSpots: number; // 0 | 1 | 2 (default 1)
+  apartmentHasStorage: boolean; // default true
 
   // 45-Day Upfront Cash Gap Funding
   gapFundingMode: GapFundingMode; // 'family' (default) | 'loan'
@@ -671,6 +679,8 @@ export const DEFAULT_REAL_ESTATE_INPUTS: RealEstateInputs = {
   annualInterestRate: DEFAULT_RE_MARKET_BENCHMARKS_2026.defaultMortgageRatePercent,
   loanTermYears: 30,
   graceMode: 'partial',
+
+  ...DEFAULT_APARTMENT_SPECS_2026,
 
   gapFundingMode: 'family',
   gapLoanInterestRate: DEFAULT_RE_MARKET_BENCHMARKS_2026.gapLoanInterestRate,
