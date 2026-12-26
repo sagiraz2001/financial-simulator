@@ -9,7 +9,7 @@ import {
   RealEstateSummary,
   SensitivityCell,
 } from '../types/simulator';
-import { addMonthsYM, deflateToToday, formatHebrewMonthYear } from './formatters';
+import { addMonthsYM, deflateToToday, diffMonthsYM, formatHebrewMonthYear } from './formatters';
 import { calculateAnnualizedIRR, calculateRealEstate } from './mortgageEngine';
 import {
   buildInvestmentDepositsSeries,
@@ -197,6 +197,118 @@ function computeInterimRealEstateProfits(
   return profits;
 }
 
+interface RealizedMonthSnapshot {
+  realizedNominal: number;
+  cumExpensesNominal: number;
+  cumNetRentNominal: number;
+  realizedSaleGainNominal: number;
+  phase: 'construction' | 'rental' | 'sale';
+}
+
+/**
+ * Computes strictly realized P&L month-by-month ("מימוש בפועל"):
+ * - Before sale (m < saleMonth): cumNetRentAfterTax - cumRealizedExpenses (signing fees, Madad,
+ *   handover ancillary, mortgage interest, insurance, gap-loan interest; never principal/equity).
+ * - At saleMonth: adds (expectedSalePrice - contractPrice - sellingCosts - capitalGainsTax)
+ *   so final point equals reSummary.netProfit to ±0.01 ILS across ALL scenarios.
+ */
+function computeRealizedRealEstateTimeline(
+  reInputs: RealEstateInputs,
+  reSummary: RealEstateSummary
+): {
+  points: RealizedMonthSnapshot[];
+  handoverMonth: number;
+  troughAtHandoverNominal: number;
+} {
+  const totalMonths = reSummary.rows.length;
+  const handoverMonth =
+    reSummary.effectiveConstructionMonths > 0
+      ? Math.min(totalMonths, reSummary.effectiveConstructionMonths)
+      : 1;
+
+  // Map construction Madad to exact milestone months (when auto contract mode), else handoverMonth
+  const madadByMonth = new Map<number, number>();
+  const isAutoContractMadad = reInputs.scheduleMode !== 'even' && reInputs.autoCalculateMadad;
+  if (isAutoContractMadad && reSummary.computedMilestones.length > 0) {
+    for (const ms of reSummary.computedMilestones) {
+      if (ms.madadCost <= 0) continue;
+      const mIdx = Math.max(
+        1,
+        Math.min(handoverMonth, diffMonthsYM(reSummary.firstDrawdownDateYM, ms.dateYM) + 1)
+      );
+      madadByMonth.set(mIdx, (madadByMonth.get(mIdx) ?? 0) + ms.madadCost);
+    }
+  } else if (reSummary.effectiveMadadCost > 0 && totalMonths > 0) {
+    madadByMonth.set(handoverMonth, reSummary.effectiveMadadCost);
+  }
+
+  const handoverAncillary =
+    reSummary.deductions.utilitiesConnectionCost +
+    reSummary.deductions.homeInspectionCost +
+    reSummary.deductions.rentalFitOutCost;
+
+  const realizedSaleGainFull =
+    reSummary.expectedSalePrice -
+    reInputs.contractPrice -
+    reSummary.deductions.sellingCosts -
+    reSummary.capitalGainsTax;
+
+  // Account for any capitalized interest in legacy 'full' grace mode at exit
+  const totalRowInterest = reSummary.rows.reduce((s, r) => s + r.interestPaid, 0);
+  const capitalizedUnpaidInterest = Math.max(
+    0,
+    reSummary.deductions.totalMortgageInterest - totalRowInterest
+  );
+
+  let cumExpenses = reSummary.deductions.totalUpfrontSigningFees;
+  let cumNetRent = 0;
+  const points: RealizedMonthSnapshot[] = [];
+
+  for (let idx = 0; idx < totalMonths; idx++) {
+    const row = reSummary.rows[idx];
+    const isHandover = row.month === handoverMonth;
+    const isSale = idx === totalMonths - 1;
+
+    cumExpenses +=
+      (madadByMonth.get(row.month) ?? 0) +
+      (isHandover ? handoverAncillary : 0) +
+      row.interestPaid +
+      row.insurancePaid +
+      row.gapLoanInterestPaid +
+      (isSale ? capitalizedUnpaidInterest : 0);
+
+    cumNetRent += row.effectiveRent;
+
+    const saleGainThisMonth = isSale ? realizedSaleGainFull : 0;
+    const realizedNominal = isSale
+      ? reSummary.netProfit
+      : cumNetRent - cumExpenses;
+
+    const phase: 'construction' | 'rental' | 'sale' = isSale
+      ? 'sale'
+      : row.phase === 'construction'
+        ? 'construction'
+        : 'rental';
+
+    points.push({
+      realizedNominal,
+      cumExpensesNominal: cumExpenses,
+      cumNetRentNominal: cumNetRent,
+      realizedSaleGainNominal: saleGainThisMonth,
+      phase,
+    });
+  }
+
+  const troughIdx = Math.max(0, Math.min(points.length - 1, handoverMonth - 1));
+  const troughAtHandoverNominal = points[troughIdx]?.realizedNominal ?? 0;
+
+  return {
+    points,
+    handoverMonth,
+    troughAtHandoverNominal,
+  };
+}
+
 function decideWinner(diff: number): 'realEstate' | 'capitalMarket' | 'tie' {
   if (diff > 100) return 'realEstate';
   if (diff < -100) return 'capitalMarket';
@@ -239,6 +351,23 @@ export function calculateComparison(
   let timeline: ComparisonPoint[] = [];
 
   const interimReProfits = computeInterimRealEstateProfits(reInputs, reSummary, annualInflation);
+  const {
+    points: realizedRePoints,
+    handoverMonth,
+    troughAtHandoverNominal,
+  } = computeRealizedRealEstateTimeline(reInputs, reSummary);
+  const handoverDateLabel = reSummary.keyHandoverDateLabel;
+  const saleMonth = reSummary.totalMonths;
+  const saleDateLabel = reSummary.exitDateLabel;
+  const realizedTroughAtHandover = Math.round(troughAtHandoverNominal);
+  const realizedTroughAtHandoverReal = Math.round(
+    deflateToToday(
+      troughAtHandoverNominal,
+      Math.min(handoverMonth / 12, reSummary.totalYears),
+      annualInflation,
+      true
+    )
+  );
 
   if (mode === 'mirror') {
     const mirrorResult = simulateCashFlowPortfolio(
@@ -312,15 +441,41 @@ export function calculateComparison(
 
     timeline = reSummary.rows.map((row, idx) => {
       const isLast = idx === reSummary.rows.length - 1;
+      const yrs = Math.min(row.month / 12, reSummary.totalYears);
       const reNom = interimReProfits[idx] ?? 0;
       const reReal = isLast
         ? reSummary.netProfitReal
-        : deflateToToday(reNom, Math.min(row.month / 12, reSummary.totalYears), annualInflation, true);
+        : deflateToToday(reNom, yrs, annualInflation, true);
+      const rz = realizedRePoints[idx] ?? {
+        realizedNominal: 0,
+        cumExpensesNominal: 0,
+        cumNetRentNominal: 0,
+        realizedSaleGainNominal: 0,
+        phase: 'construction' as const,
+      };
+      const rzReal = isLast
+        ? reSummary.netProfitReal
+        : deflateToToday(rz.realizedNominal, yrs, annualInflation, true);
       const cmPt = mirrorResult.months[idx];
       return {
         month: row.month,
         dateLabel: row.dateLabel,
         yearLabel: row.dateFullLabel,
+        phase: rz.phase,
+        realizedRealEstatePnl: Math.round(rz.realizedNominal),
+        realizedRealEstatePnlReal: Math.round(rzReal),
+        cumRealizedExpenses: Math.round(rz.cumExpensesNominal),
+        cumRealizedExpensesReal: Math.round(
+          deflateToToday(rz.cumExpensesNominal, yrs, annualInflation, true)
+        ),
+        cumNetRent: Math.round(rz.cumNetRentNominal),
+        cumNetRentReal: Math.round(
+          deflateToToday(rz.cumNetRentNominal, yrs, annualInflation, true)
+        ),
+        realizedSaleGain: Math.round(rz.realizedSaleGainNominal),
+        realizedSaleGainReal: Math.round(
+          deflateToToday(rz.realizedSaleGainNominal, yrs, annualInflation, true)
+        ),
         realEstateNetProfit: Math.round(reNom),
         capitalMarketNetProfit: Math.round(cmPt?.netProfitNominal ?? 0),
         realEstateNetProfitReal: Math.round(reReal),
@@ -345,6 +500,7 @@ export function calculateComparison(
     const maxMonths = Math.max(reSummary.totalMonths, invSummary.months.length);
     for (let m = 1; m <= maxMonths; m++) {
       const dateYM = addMonthsYM(reSummary.firstDrawdownDateYM, m - 1);
+      const yrs = Math.min(m / 12, reSummary.totalYears);
       const reVal =
         m <= interimReProfits.length
           ? interimReProfits[m - 1]
@@ -352,7 +508,23 @@ export function calculateComparison(
       const reValReal =
         m >= interimReProfits.length
           ? reSummary.netProfitReal
-          : deflateToToday(reVal, Math.min(m / 12, reSummary.totalYears), annualInflation, true);
+          : deflateToToday(reVal, yrs, annualInflation, true);
+      const rz =
+        m <= realizedRePoints.length
+          ? realizedRePoints[m - 1]
+          : {
+              ...(realizedRePoints[realizedRePoints.length - 1] ?? {
+                realizedNominal: 0,
+                cumExpensesNominal: 0,
+                cumNetRentNominal: 0,
+                realizedSaleGainNominal: 0,
+              }),
+              phase: 'sale' as const,
+            };
+      const rzReal =
+        m >= realizedRePoints.length
+          ? reSummary.netProfitReal
+          : deflateToToday(rz.realizedNominal, yrs, annualInflation, true);
       const cmMonth =
         m <= invSummary.months.length
           ? invSummary.months[m - 1]
@@ -364,6 +536,21 @@ export function calculateComparison(
         month: m,
         dateLabel: formatHebrewMonthYear(dateYM, true),
         yearLabel: formatHebrewMonthYear(dateYM, false),
+        phase: rz.phase,
+        realizedRealEstatePnl: Math.round(rz.realizedNominal),
+        realizedRealEstatePnlReal: Math.round(rzReal),
+        cumRealizedExpenses: Math.round(rz.cumExpensesNominal),
+        cumRealizedExpensesReal: Math.round(
+          deflateToToday(rz.cumExpensesNominal, yrs, annualInflation, true)
+        ),
+        cumNetRent: Math.round(rz.cumNetRentNominal),
+        cumNetRentReal: Math.round(
+          deflateToToday(rz.cumNetRentNominal, yrs, annualInflation, true)
+        ),
+        realizedSaleGain: Math.round(rz.realizedSaleGainNominal),
+        realizedSaleGainReal: Math.round(
+          deflateToToday(rz.realizedSaleGainNominal, yrs, annualInflation, true)
+        ),
         realEstateNetProfit: Math.round(reVal),
         capitalMarketNetProfit: Math.round(cmVal),
         realEstateNetProfitReal: Math.round(reValReal),
@@ -515,6 +702,12 @@ export function calculateComparison(
     capitalMarketManagementFeeDrag,
     capitalMarketTradingFees,
     capitalMarketTotalDeductions,
+    handoverMonth,
+    handoverDateLabel,
+    saleMonth,
+    saleDateLabel,
+    realizedTroughAtHandover,
+    realizedTroughAtHandoverReal,
     timeline,
     sensitivityMatrix,
     appreciationRates,

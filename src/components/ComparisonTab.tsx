@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
 import {
   ResponsiveContainer,
-  LineChart,
+  ComposedChart,
   Line,
+  Area,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
   ReferenceLine,
+  ReferenceArea,
 } from 'recharts';
 import {
   Trophy,
@@ -40,6 +42,35 @@ interface ComparisonTabProps {
 }
 
 type DetailView = 'table' | 'matrix';
+type ChartProfitMode = 'realized' | 'paper';
+
+function computeDynamicYAxis(values: number[]): {
+  domain: [number, number];
+  ticks: number[];
+} {
+  const rawMin = Math.min(0, ...values);
+  const rawMax = Math.max(0, ...values);
+  const span = Math.max(50_000, rawMax - rawMin);
+  const targetMin = rawMin < 0 ? rawMin - span * 0.14 : 0;
+  const targetMax = rawMax > 0 ? rawMax + span * 0.14 : 0;
+  const paddedSpan = Math.max(50_000, targetMax - targetMin);
+
+  const candidateSteps = [
+    10_000, 25_000, 50_000, 100_000, 200_000, 250_000, 500_000, 1_000_000, 2_000_000,
+  ];
+  const step =
+    candidateSteps.find((s) => paddedSpan / s <= 6.5) ??
+    Math.ceil(paddedSpan / 6 / 1_000_000) * 1_000_000;
+
+  const domainMin = Math.floor(targetMin / step) * step;
+  const domainMax = Math.ceil(targetMax / step) * step;
+
+  const ticks: number[] = [];
+  for (let t = domainMin; t <= domainMax + 0.5; t += step) {
+    ticks.push(Math.round(t));
+  }
+  return { domain: [domainMin, domainMax], ticks };
+}
 
 export const ComparisonTab: React.FC<ComparisonTabProps> = ({
   mode,
@@ -53,6 +84,7 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
   onSyncInvestmentHorizon,
 }) => {
   const [detailView, setDetailView] = useState<DetailView>('table');
+  const [chartProfitMode, setChartProfitMode] = useState<ChartProfitMode>('realized');
   const [showModeExplainer, setShowModeExplainer] = useState(false);
 
   const roundedReYears = Math.max(1, Math.round(reSummary.totalYears));
@@ -110,13 +142,38 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
   const cashFlowPassed = reSummary.negativeCashFlowMonthsCount === 0;
   const has45DayGap = reSummary.upfrontEquityGap > 0;
 
-  const timelineData = comparison.timeline.map((pt) => ({
-    ...pt,
-    realEstateNetProfit: showRealValues ? pt.realEstateNetProfitReal : pt.realEstateNetProfit,
-    capitalMarketNetProfit: showRealValues
-      ? pt.capitalMarketNetProfitReal
-      : pt.capitalMarketNetProfit,
-  }));
+  const timelineData = comparison.timeline.map((pt) => {
+    const realizedRe = showRealValues ? pt.realizedRealEstatePnlReal : pt.realizedRealEstatePnl;
+    const paperRe = showRealValues ? pt.realEstateNetProfitReal : pt.realEstateNetProfit;
+    const activeRe = chartProfitMode === 'realized' ? realizedRe : paperRe;
+    const cmVal = showRealValues ? pt.capitalMarketNetProfitReal : pt.capitalMarketNetProfit;
+
+    return {
+      ...pt,
+      realEstateChartVal: activeRe,
+      realEstateNegArea: activeRe < 0 ? activeRe : 0,
+      capitalMarketChartVal: cmVal,
+      cumExpensesDisplay: showRealValues ? pt.cumRealizedExpensesReal : pt.cumRealizedExpenses,
+      cumNetRentDisplay: showRealValues ? pt.cumNetRentReal : pt.cumNetRent,
+      saleGainDisplay: showRealValues ? pt.realizedSaleGainReal : pt.realizedSaleGain,
+      realEstateNetProfit: paperRe,
+      capitalMarketNetProfit: cmVal,
+    };
+  });
+
+  const yAxisConfig = computeDynamicYAxis(
+    timelineData.flatMap((d) => [d.realEstateChartVal, d.capitalMarketChartVal])
+  );
+  const troughDisplay = showRealValues
+    ? comparison.realizedTroughAtHandoverReal
+    : comparison.realizedTroughAtHandover;
+  const firstDateTick = timelineData[0]?.dateLabel;
+  const handoverTick =
+    timelineData.find((d) => d.month === comparison.handoverMonth)?.dateLabel ??
+    comparison.handoverDateLabel;
+  const saleTick =
+    timelineData.find((d) => d.month === comparison.saleMonth)?.dateLabel ??
+    comparison.saleDateLabel;
 
   const comparisonRows = [
     {
@@ -426,82 +483,239 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
         )}
       </div>
 
-      {/* Dual-Line Net Profit Chart */}
+      {/* Dual-Line Cumulative Net Profit Chart */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
             <h3 className="text-base font-bold text-slate-900">
               רווח נקי מצטבר לאורך הזמן {showRealValues ? '(ריאלי 2026)' : '(נומינלי אחרי מס)'}
             </h3>
-            <p className="text-xs text-slate-500">
-              השוואה חודשית של הרווח הנקי המשוער במימוש בכל נקודת זמן
+            <p className="text-xs text-slate-600 leading-relaxed tabular-nums">
+              {chartProfitMode === 'realized' ? (
+                <>
+                  בבנייה מצטברות הוצאות עד שפל של{' '}
+                  <strong className="text-rose-700">{formatILS(troughDisplay, true)}</strong> במסירה (
+                  {comparison.handoverDateLabel}), ובמכירה ({comparison.saleDateLabel}) הרווח הנקי
+                  קופץ ל-<strong className="text-indigo-700">{formatILS(reNetDisplay, true)}</strong>.
+                </>
+              ) : (
+                <>
+                  שווי תיאורטי על הנייר לאורך תקופת החסימה עד המכירה ({comparison.saleDateLabel}).
+                </>
+              )}
             </p>
           </div>
-          <div className="flex items-center gap-4 text-xs font-semibold">
-            <span className="inline-flex items-center gap-1.5 text-indigo-700">
-              <span className="w-2.5 h-2.5 rounded-full bg-indigo-600" />
-              נדל&quot;ן
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-emerald-700">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-              שוק ההון
-            </span>
+
+          <div
+            className="inline-flex items-center p-1 bg-slate-100/90 rounded-xl border border-slate-200/70 shrink-0"
+            role="group"
+            aria-label="מצב תצוגת גרף רווח מצטבר"
+          >
+            <button
+              type="button"
+              onClick={() => setChartProfitMode('realized')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all ${
+                chartProfitMode === 'realized'
+                  ? 'bg-white text-indigo-700 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+              }`}
+            >
+              מימוש בפועל
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartProfitMode('paper')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all ${
+                chartProfitMode === 'paper'
+                  ? 'bg-white text-indigo-700 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+              }`}
+            >
+              שווי על הנייר
+            </button>
           </div>
         </div>
 
-        <div className="h-72 sm:h-80 w-full" dir="ltr">
+        {/* 3-Pill Key Takeaway Strip (Zero Hover Required) */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 tabular-nums">
+          <div className="flex items-center justify-between sm:justify-start sm:gap-2 px-3 py-2 rounded-xl bg-rose-50/70 border border-rose-200/70 text-xs">
+            <span className="text-rose-800 font-medium">שפל הוצאות (מסירה):</span>
+            <strong className="text-rose-700 font-extrabold">{formatILS(troughDisplay, true)}</strong>
+          </div>
+          <div className="flex items-center justify-between sm:justify-start sm:gap-2 px-3 py-2 rounded-xl bg-indigo-50/70 border border-indigo-200/70 text-xs">
+            <span className="text-indigo-900 font-medium">רווח נקי במכירה (נדל&quot;ן):</span>
+            <strong className="text-indigo-700 font-extrabold">{formatILS(reNetDisplay, true)}</strong>
+          </div>
+          <div className="flex items-center justify-between sm:justify-start sm:gap-2 px-3 py-2 rounded-xl bg-emerald-50/70 border border-emerald-200/70 text-xs">
+            <span className="text-emerald-900 font-medium">רווח נקי מקביל (שוק ההון):</span>
+            <strong className="text-emerald-700 font-extrabold">{formatILS(cmNetDisplay, true)}</strong>
+          </div>
+        </div>
+
+        {/* Legend + Jargon-Free Clarification */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-4 font-semibold">
+            <span className="inline-flex items-center gap-1.5 text-indigo-700">
+              <span
+                className={`w-3.5 h-0.5 ${
+                  chartProfitMode === 'paper'
+                    ? 'border-t-2 border-dashed border-indigo-600'
+                    : 'bg-indigo-600'
+                }`}
+              />
+              {chartProfitMode === 'paper'
+                ? 'נדל"ן (תקופת חסימה — רווח על הנייר)'
+                : 'נדל"ן (מימוש בפועל)'}
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-emerald-700">
+              <span className="w-3.5 h-0.5 bg-emerald-500" />
+              שוק ההון (אחרי מס)
+            </span>
+          </div>
+          <span className="text-[11px] text-slate-500">
+            {chartProfitMode === 'realized'
+              ? 'במצב מימוש בפועל: מוצגות הוצאות ריבית, מדד ועסקה בלבד (ההון העצמי וההפקדות אינם נספרים כהפסד).'
+              : 'שווי על הנייר אינו נזיל עד מועד המכירה החוקי.'}
+          </span>
+        </div>
+
+        <div className="h-[275px] sm:h-[350px] w-full" dir="ltr">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={timelineData} margin={{ top: 10, right: 14, left: 6, bottom: 5 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.7} vertical={false} />
+            <ComposedChart
+              data={timelineData}
+              margin={{ top: 22, right: 20, left: 6, bottom: 8 }}
+            >
+              <CartesianGrid
+                strokeDasharray="3 3"
+                stroke="#E2E8F0"
+                strokeOpacity={0.7}
+                vertical={false}
+              />
+              {firstDateTick && handoverTick && (
+                <ReferenceArea
+                  x1={firstDateTick}
+                  x2={handoverTick}
+                  fill="#F1F5F9"
+                  fillOpacity={0.65}
+                  ifOverflow="extendDomain"
+                  label={{
+                    value: 'תקופת בנייה',
+                    position: 'insideTop',
+                    dy: 4,
+                    fill: '#64748B',
+                    fontSize: 10,
+                    fontWeight: 600,
+                  }}
+                />
+              )}
               <XAxis
                 dataKey="dateLabel"
                 tick={{ fontSize: 11, fill: '#64748B' }}
-                minTickGap={34}
+                minTickGap={46}
+                interval="preserveStartEnd"
+                padding={{ left: 6, right: 16 }}
                 axisLine={{ stroke: '#E2E8F0' }}
                 tickLine={false}
               />
               <YAxis
+                domain={yAxisConfig.domain}
+                ticks={yAxisConfig.ticks}
                 tick={{ fontSize: 11, fill: '#64748B' }}
                 tickFormatter={(v) => formatCompactILS(v)}
-                width={60}
+                width={64}
                 axisLine={false}
                 tickLine={false}
               />
               <Tooltip
+                cursor={{ stroke: '#CBD5E1', strokeWidth: 1, strokeDasharray: '3 3' }}
                 content={({ active, payload }) => {
                   if (!active || !payload?.length) return null;
                   const d = payload[0].payload;
-                  const diff = d.realEstateNetProfit - d.capitalMarketNetProfit;
+                  const reVal = d.realEstateChartVal;
+                  const cmVal = d.capitalMarketChartVal;
+                  const diff = reVal - cmVal;
                   const reLeads = diff >= 0;
+                  const phaseBadge =
+                    d.phase === 'sale'
+                      ? { label: 'חודש מכירה ומימוש', cls: 'bg-indigo-50 text-indigo-700' }
+                      : d.phase === 'rental'
+                        ? { label: 'השכרה והחזקה', cls: 'bg-emerald-50 text-emerald-700' }
+                        : { label: 'תקופת בנייה', cls: 'bg-amber-50 text-amber-800' };
+
                   return (
                     <div
                       dir="rtl"
-                      className="bg-white border border-slate-200 rounded-xl shadow-lg p-3 text-xs space-y-1.5 tabular-nums min-w-[215px]"
+                      className="bg-white border border-slate-200 rounded-xl shadow-lg p-3 text-xs space-y-2 tabular-nums w-[250px] max-w-[calc(100vw-2rem)]"
                     >
-                      <div className="font-bold text-slate-900 border-b border-slate-100 pb-1">
-                        {d.yearLabel}
-                      </div>
-                      <div className="flex items-center justify-between gap-4">
-                        <span className="inline-flex items-center gap-1.5 text-slate-600">
-                          <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" />
-                          נדל&quot;ן (נטו):
-                        </span>
-                        <span className="font-bold text-indigo-700">
-                          {formatILS(d.realEstateNetProfit, true)}
+                      <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5">
+                        <span className="font-bold text-slate-900">{d.yearLabel}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${phaseBadge.cls}`}
+                        >
+                          {phaseBadge.label}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between gap-4">
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="inline-flex items-center gap-1.5 text-slate-600">
+                            <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" />
+                            {chartProfitMode === 'realized' ? 'נדל"ן (ממומש):' : 'נדל"ן (על הנייר):'}
+                          </span>
+                          <span
+                            className={`font-bold ${
+                              reVal < 0 ? 'text-rose-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            {formatILS(reVal, true)}
+                          </span>
+                        </div>
+                        {chartProfitMode === 'realized' && (
+                          <div className="text-[10px] text-slate-500 pr-3.5 leading-snug space-y-0.5">
+                            <div>
+                              הוצאות מצטברות: <span className="text-rose-700 font-semibold">−{formatILS(d.cumExpensesDisplay)}</span>
+                              {d.cumNetRentDisplay > 0 && (
+                                <>
+                                  {' • '}שכירות נטו:{' '}
+                                  <span className="text-emerald-700 font-semibold">
+                                    +{formatILS(d.cumNetRentDisplay)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                            {d.saleGainDisplay !== 0 && (
+                              <div>
+                                רווח הון נטו במכירה:{' '}
+                                <span
+                                  className={`font-semibold ${
+                                    d.saleGainDisplay >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                                  }`}
+                                >
+                                  {formatILS(d.saleGainDisplay, true)}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3">
                         <span className="inline-flex items-center gap-1.5 text-slate-600">
                           <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                          שוק ההון (נטו):
+                          שוק ההון (אחרי מס):
                         </span>
-                        <span className="font-bold text-emerald-700">
-                          {formatILS(d.capitalMarketNetProfit, true)}
+                        <span
+                          className={`font-bold ${
+                            cmVal < 0 ? 'text-rose-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {formatILS(cmVal, true)}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between gap-4 pt-1 border-t border-slate-100 text-[11px]">
+
+                      <div className="flex items-center justify-between gap-3 pt-1.5 border-t border-slate-100 text-[11px]">
                         <span className="text-slate-500">
-                          {reLeads ? 'יתרון נדל"ן:' : 'יתרון שוק ההון:'}
+                          {reLeads ? 'יתרון נדל"ן בנקודה זו:' : 'יתרון שוק ההון בנקודה זו:'}
                         </span>
                         <span
                           className={`font-extrabold ${
@@ -515,22 +729,100 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                   );
                 }}
               />
-              <ReferenceLine y={0} stroke="#94A3B8" strokeDasharray="3 3" />
+              {/* Strong crisp 0 ILS baseline */}
+              <ReferenceLine y={0} stroke="#94A3B8" strokeWidth={1.75} />
+
+              {/* Sep 2029 Handover marker */}
+              {handoverTick && (
+                <ReferenceLine
+                  x={handoverTick}
+                  stroke="#6366F1"
+                  strokeDasharray="3 3"
+                  label={{
+                    value: `מסירה (${comparison.handoverDateLabel})`,
+                    position: 'insideBottomRight',
+                    dx: -4,
+                    dy: -6,
+                    fill: '#4338CA',
+                    fontSize: 10,
+                    fontWeight: 600,
+                  }}
+                />
+              )}
+
+              {/* Sale Month marker */}
+              {saleTick && (
+                <ReferenceLine
+                  x={saleTick}
+                  stroke="#4F46E5"
+                  strokeDasharray="3 3"
+                  label={{
+                    value: 'מכירה ומימוש',
+                    position: 'insideTopRight',
+                    dx: -4,
+                    dy: 20,
+                    fill: '#4338CA',
+                    fontSize: 10,
+                    fontWeight: 700,
+                  }}
+                />
+              )}
+
+              {/* Subtle rose shading strictly under the negative Real Estate trough */}
+              {chartProfitMode === 'realized' && (
+                <Area
+                  type="monotone"
+                  dataKey="realEstateNegArea"
+                  stroke="none"
+                  fill="#FFE4E6"
+                  fillOpacity={0.6}
+                  baseValue={0}
+                  isAnimationActive={false}
+                />
+              )}
+
               <Line
                 type="monotone"
-                dataKey="realEstateNetProfit"
+                dataKey="realEstateChartVal"
                 stroke="#4F46E5"
                 strokeWidth={2.5}
-                dot={false}
+                strokeDasharray={chartProfitMode === 'paper' ? '5 4' : undefined}
+                activeDot={{ r: 5, fill: '#4F46E5', stroke: '#FFFFFF', strokeWidth: 2 }}
+                dot={(props) => {
+                  const { cx, cy, payload } = props as {
+                    cx?: number;
+                    cy?: number;
+                    payload?: { month?: number };
+                  };
+                  if (
+                    payload?.month === comparison.saleMonth &&
+                    typeof cx === 'number' &&
+                    typeof cy === 'number'
+                  ) {
+                    return (
+                      <circle
+                        key="sale-peak-dot"
+                        cx={cx}
+                        cy={cy}
+                        r={5.5}
+                        fill="#4F46E5"
+                        stroke="#FFFFFF"
+                        strokeWidth={2.5}
+                      />
+                    );
+                  }
+                  return <g key={`empty-${payload?.month ?? 'pt'}`} />;
+                }}
               />
               <Line
                 type="monotone"
-                dataKey="capitalMarketNetProfit"
+                dataKey="capitalMarketChartVal"
                 stroke="#10B981"
                 strokeWidth={2.5}
                 dot={false}
+                activeDot={{ r: 5, fill: '#10B981', stroke: '#FFFFFF', strokeWidth: 2 }}
               />
-            </LineChart>
+            </ComposedChart>
           </ResponsiveContainer>
         </div>
       </div>

@@ -507,6 +507,17 @@ export interface ComparisonPoint {
   month: number;
   dateLabel: string;
   yearLabel: string;
+  phase: 'construction' | 'rental' | 'sale';
+  // Realized P&L ("מימוש בפועל" — default view)
+  realizedRealEstatePnl: number;
+  realizedRealEstatePnlReal: number;
+  cumRealizedExpenses: number;
+  cumRealizedExpensesReal: number;
+  cumNetRent: number;
+  cumNetRentReal: number;
+  realizedSaleGain: number;
+  realizedSaleGainReal: number;
+  // Paper mark-to-market ("שווי על הנייר")
   realEstateNetProfit: number;
   capitalMarketNetProfit: number;
   realEstateNetProfitReal: number;
@@ -552,6 +563,12 @@ export interface ComparisonSummary {
   capitalMarketManagementFeeDrag: number;
   capitalMarketTradingFees: number;
   capitalMarketTotalDeductions: number;
+  handoverMonth: number;
+  handoverDateLabel: string;
+  saleMonth: number;
+  saleDateLabel: string;
+  realizedTroughAtHandover: number;
+  realizedTroughAtHandoverReal: number;
   timeline: ComparisonPoint[];
   sensitivityMatrix: SensitivityCell[][];
   appreciationRates: number[];

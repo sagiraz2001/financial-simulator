@@ -1093,6 +1093,105 @@ describe('4-Agent Financial Math, Tax & SSOT Audit Suite', () => {
         expect(lastTimelineRow.getCell(4).value).toBe(expectedCm);
       }
     });
+
+    it('Tab 3 Realized P&L (מימוש בפועל) tracks <= 0 trough through handover and matches Tab 1 Net Profit within ±1 ILS across all combos', () => {
+      const combos: Array<{
+        graceMode: GraceMode;
+        gapFundingMode: GapFundingMode;
+        cashCushion: number;
+        handoverSoftnessEnabled: boolean;
+        contractPrice: number;
+        expectedRent: number;
+        capitalGainsTaxExempt: boolean;
+        rentalMonths: number;
+        autoLegalSaleRule: boolean;
+      }> = [
+        {
+          graceMode: 'partial',
+          gapFundingMode: 'family',
+          cashCushion: 0,
+          handoverSoftnessEnabled: false,
+          contractPrice: 1_800_000,
+          expectedRent: 5_500,
+          capitalGainsTaxExempt: true,
+          rentalMonths: 36,
+          autoLegalSaleRule: true,
+        },
+        {
+          graceMode: 'none',
+          gapFundingMode: 'loan',
+          cashCushion: 30_000,
+          handoverSoftnessEnabled: true,
+          contractPrice: 2_150_000,
+          expectedRent: 7_200,
+          capitalGainsTaxExempt: false,
+          rentalMonths: 60,
+          autoLegalSaleRule: false,
+        },
+        {
+          graceMode: 'full',
+          gapFundingMode: 'loan',
+          cashCushion: 40_000,
+          handoverSoftnessEnabled: false,
+          contractPrice: 1_800_000,
+          expectedRent: 5_800,
+          capitalGainsTaxExempt: true,
+          rentalMonths: 96,
+          autoLegalSaleRule: false,
+        },
+        {
+          graceMode: 'partial',
+          gapFundingMode: 'family',
+          cashCushion: 0,
+          handoverSoftnessEnabled: true,
+          contractPrice: 2_400_000,
+          expectedRent: 6_500,
+          capitalGainsTaxExempt: false,
+          rentalMonths: 144,
+          autoLegalSaleRule: false,
+        },
+      ];
+
+      for (const c of combos) {
+        for (const showReal of [false, true]) {
+          const rIn = {
+            ...DEFAULT_REAL_ESTATE_INPUTS,
+            ...c,
+          };
+          const gs: GlobalSimulationSettings = {
+            showRealValues: showReal,
+            annualInflation: DEFAULT_INVESTMENT_INPUTS.annualInflation,
+          };
+          const rRes = calculateRealEstate(rIn, gs);
+          const iRes = calculateCapitalMarket({ ...DEFAULT_INVESTMENT_INPUTS, showRealValues: showReal }, gs);
+          const cRes = calculateComparison(rRes, iRes, rIn, DEFAULT_INVESTMENT_INPUTS, 'mirror', gs);
+
+          // 1. Series length matches saleMonth dynamically
+          expect(cRes.saleMonth).toBe(rRes.totalMonths);
+          expect(cRes.timeline.length).toBe(rRes.totalMonths);
+
+          // 2. During construction (m <= handoverMonth), realized P&L is strictly <= 0 and equals -cumRealizedExpenses
+          const constructionPts = cRes.timeline.filter((pt) => pt.month < cRes.handoverMonth);
+          for (const pt of constructionPts) {
+            expect(pt.realizedRealEstatePnl).toBeLessThanOrEqual(0);
+            expect(Math.abs(pt.realizedRealEstatePnl + pt.cumRealizedExpenses)).toBeLessThanOrEqual(1);
+            expect(Number.isFinite(pt.realizedRealEstatePnl)).toBe(true);
+            expect(Number.isFinite(pt.realizedRealEstatePnlReal)).toBe(true);
+          }
+
+          // 3. Handover trough is negative & matches realizedTroughAtHandover
+          expect(cRes.realizedTroughAtHandover).toBeLessThan(0);
+
+          // 4. At saleMonth: exact SSOT parity within ±1 ILS (Nominal & Real)
+          const salePt = cRes.timeline[cRes.saleMonth - 1];
+          expect(salePt.phase).toBe('sale');
+          expect(Math.abs(salePt.realizedRealEstatePnl - Math.round(rRes.netProfit))).toBeLessThanOrEqual(1);
+          expect(Math.abs(salePt.realizedRealEstatePnlReal - Math.round(rRes.netProfitReal))).toBeLessThanOrEqual(1);
+          expect(salePt.capitalMarketNetProfit).toBe(Math.round(cRes.capitalMarketNetProfit));
+          expect(salePt.capitalMarketNetProfitReal).toBe(Math.round(cRes.capitalMarketNetProfitReal));
+        }
+      }
+    });
   });
 });
 
