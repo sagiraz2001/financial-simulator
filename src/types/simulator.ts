@@ -1,5 +1,6 @@
 import {
   DEFAULT_RE_EXPENSES_2026,
+  DEFAULT_RE_MARKET_BENCHMARKS_2026,
   ISRAELI_CAPITAL_GAINS_TAX,
   ISRAELI_MACRO,
   ISRAELI_RISK_PROFILES_2026,
@@ -635,8 +636,8 @@ export const DEFAULT_REAL_ESTATE_EXPENSE_FIELDS = {
   contractorLawyerCost: DEFAULT_RE_EXPENSES_2026.contractorLawyerCost,
   mortgageAdvisorCost: DEFAULT_RE_EXPENSES_2026.mortgageAdvisorCost,
   bankAppraisalNotaryCost: DEFAULT_RE_EXPENSES_2026.bankAppraisalNotaryCost,
-  autoCalculateMadad: true,
-  annualMadadRate: ISRAELI_MACRO.defaultMadadRatePercent,
+  autoCalculateMadad: DEFAULT_RE_MARKET_BENCHMARKS_2026.autoCalculateMadad,
+  annualMadadRate: DEFAULT_RE_MARKET_BENCHMARKS_2026.annualMadadRate,
   manualMadadCost: 31_500,
   utilitiesConnectionCost: DEFAULT_RE_EXPENSES_2026.utilitiesConnectionCost,
   homeInspectionCost: DEFAULT_RE_EXPENSES_2026.homeInspectionCost,
@@ -647,7 +648,7 @@ export const DEFAULT_REAL_ESTATE_EXPENSE_FIELDS = {
   capitalGainsTaxExempt: true,
   capitalGainsTaxAuto: true,
   capitalGainsTaxManual: 0,
-  monthlyInsurance: 200,
+  monthlyInsurance: DEFAULT_RE_MARKET_BENCHMARKS_2026.monthlyInsurance,
 } as const;
 
 export const DEFAULT_REAL_ESTATE_INPUTS: RealEstateInputs = {
@@ -667,13 +668,13 @@ export const DEFAULT_REAL_ESTATE_INPUTS: RealEstateInputs = {
   mortgageAmount: 1_500_000,
   syncEquityMortgage: true,
   cashCushion: 0,
-  annualInterestRate: ISRAELI_MACRO.defaultMortgageRatePercent,
+  annualInterestRate: DEFAULT_RE_MARKET_BENCHMARKS_2026.defaultMortgageRatePercent,
   loanTermYears: 30,
   graceMode: 'partial',
 
   gapFundingMode: 'family',
-  gapLoanInterestRate: 6.5,
-  gapLoanTermYears: 5,
+  gapLoanInterestRate: DEFAULT_RE_MARKET_BENCHMARKS_2026.gapLoanInterestRate,
+  gapLoanTermYears: DEFAULT_RE_MARKET_BENCHMARKS_2026.gapLoanTermYears,
 
   ...DEFAULT_REAL_ESTATE_EXPENSE_FIELDS,
 
@@ -711,15 +712,15 @@ export const DEFAULT_REAL_ESTATE_INPUTS: RealEstateInputs = {
   autoLegalSaleRule: true,
   rentalMonths: 36,
   expectedRent: 5_500,
-  vacancyRate: 5,
+  vacancyRate: DEFAULT_RE_MARKET_BENCHMARKS_2026.vacancyRate,
   handoverSoftnessEnabled: false,
-  handoverSoftnessDiscountPercent: 15,
+  handoverSoftnessDiscountPercent: DEFAULT_RE_MARKET_BENCHMARKS_2026.handoverSoftnessDiscountPercent,
   handoverSoftnessExtraVacantMonths: 1,
   salePriceWaveDiscountPercent: 0,
-  holdRentGrowthRate: 2.5,
+  holdRentGrowthRate: DEFAULT_RE_MARKET_BENCHMARKS_2026.holdRentGrowthRate,
   holdHorizonYears: 20,
   salePriceMode: 'appreciation',
-  annualAppreciation: 2.0,
+  annualAppreciation: DEFAULT_RE_MARKET_BENCHMARKS_2026.annualAppreciation,
   manualSalePrice: 2_590_000,
 };
 

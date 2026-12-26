@@ -605,8 +605,16 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
 
     // Immediately show this UID's own cached state when switching accounts to prevent leaking user A's UI
     if (previousUid !== null && previousUid !== uid) {
-      const cachedStateRaw = localStorage.getItem(uidStateKey(uid));
-      setState(cachedStateRaw ? mergeWithDefaults(JSON.parse(cachedStateRaw)) : mergeWithDefaults(null));
+      let nextCachedState = mergeWithDefaults(null);
+      try {
+        const cachedStateRaw = localStorage.getItem(uidStateKey(uid));
+        if (cachedStateRaw) {
+          nextCachedState = mergeWithDefaults(JSON.parse(cachedStateRaw));
+        }
+      } catch {
+        nextCachedState = mergeWithDefaults(null);
+      }
+      setState(nextCachedState);
       setScenarios(readScenariosFromKey(uidScenariosKey(uid)));
       setActiveScenarioName(readActiveScenarioName(uidActiveScenarioKey(uid)));
     }

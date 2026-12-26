@@ -34,7 +34,12 @@ import {
   RealEstateInputs,
   RealEstateSummary,
 } from '../types/simulator';
-import { ISRAELI_MACRO, ISRAELI_RENTAL_TAX_2026 } from '../config/israeliBenchmarks';
+import {
+  DEFAULT_RE_EXPENSES_2026,
+  DEFAULT_RE_MARKET_BENCHMARKS_2026,
+  ISRAELI_MACRO,
+  ISRAELI_RENTAL_TAX_2026,
+} from '../config/israeliBenchmarks';
 import {
   deflateToToday,
   formatCompactILS,
@@ -48,6 +53,7 @@ import { MethodologyDrawer } from './MethodologyDrawer';
 import { MaaravaProfileDrawer } from './MaaravaProfileDrawer';
 import { HoldVsSellView } from './HoldVsSellView';
 import { DeductionReceiptLine, NetProfitDisclaimer } from './NetProfitDisclaimer';
+import { ResetDefaultButton } from './ResetDefaultButton';
 
 interface RealEstateTabProps {
   inputs: RealEstateInputs;
@@ -128,8 +134,8 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
       onChange({
         ...inputs,
         salePriceMode: 'appreciation',
-        annualAppreciation: 2.0,
-        annualInterestRate: 4.7,
+        annualAppreciation: DEFAULT_RE_MARKET_BENCHMARKS_2026.annualAppreciation,
+        annualInterestRate: DEFAULT_RE_MARKET_BENCHMARKS_2026.defaultMortgageRatePercent,
         expectedRent: 5_500,
         handoverSoftnessEnabled: false,
         salePriceWaveDiscountPercent: 0,
@@ -157,10 +163,11 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
       onChange({
         ...inputs,
         salePriceMode: 'appreciation',
-        annualAppreciation: 2.0,
+        annualAppreciation: DEFAULT_RE_MARKET_BENCHMARKS_2026.annualAppreciation,
         expectedRent: 5_200,
         handoverSoftnessEnabled: true,
-        handoverSoftnessDiscountPercent: 15,
+        handoverSoftnessDiscountPercent:
+          DEFAULT_RE_MARKET_BENCHMARKS_2026.handoverSoftnessDiscountPercent,
         handoverSoftnessExtraVacantMonths: 1,
         salePriceWaveDiscountPercent: 0,
       });
@@ -168,10 +175,11 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
       onChange({
         ...inputs,
         salePriceMode: 'appreciation',
-        annualAppreciation: 2.0,
+        annualAppreciation: DEFAULT_RE_MARKET_BENCHMARKS_2026.annualAppreciation,
         expectedRent: 5_200,
         handoverSoftnessEnabled: true,
-        handoverSoftnessDiscountPercent: 15,
+        handoverSoftnessDiscountPercent:
+          DEFAULT_RE_MARKET_BENCHMARKS_2026.handoverSoftnessDiscountPercent,
         handoverSoftnessExtraVacantMonths: 1,
         salePriceWaveDiscountPercent: 8,
       });
@@ -495,9 +503,27 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                   {inputs.gapFundingMode === 'loan' && (
                     <div className="grid grid-cols-2 gap-2.5 pt-1 bg-white/80 p-2.5 rounded-lg border border-amber-200/70">
                       <div className="space-y-1">
-                        <label className="text-[11px] font-semibold text-slate-700 block">
-                          ריבית שנתית (%)
-                        </label>
+                        <div className="flex items-center justify-between gap-1">
+                          <label className="text-[11px] font-semibold text-slate-700 block">
+                            ריבית שנתית (%)
+                          </label>
+                          <ResetDefaultButton
+                            isModified={
+                              Math.abs(
+                                inputs.gapLoanInterestRate -
+                                  DEFAULT_RE_MARKET_BENCHMARKS_2026.gapLoanInterestRate
+                              ) > 1e-6
+                            }
+                            onReset={() =>
+                              update(
+                                'gapLoanInterestRate',
+                                DEFAULT_RE_MARKET_BENCHMARKS_2026.gapLoanInterestRate
+                              )
+                            }
+                            tooltip={`איפוס לדיפולט (${DEFAULT_RE_MARKET_BENCHMARKS_2026.gapLoanInterestRate}%)`}
+                            compact
+                          />
+                        </div>
                         <input
                           type="number"
                           min={0}
@@ -515,9 +541,25 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                         />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-[11px] font-semibold text-slate-700 block">
-                          תקופה (שנים)
-                        </label>
+                        <div className="flex items-center justify-between gap-1">
+                          <label className="text-[11px] font-semibold text-slate-700 block">
+                            תקופה (שנים)
+                          </label>
+                          <ResetDefaultButton
+                            isModified={
+                              inputs.gapLoanTermYears !==
+                              DEFAULT_RE_MARKET_BENCHMARKS_2026.gapLoanTermYears
+                            }
+                            onReset={() =>
+                              update(
+                                'gapLoanTermYears',
+                                DEFAULT_RE_MARKET_BENCHMARKS_2026.gapLoanTermYears
+                              )
+                            }
+                            tooltip={`איפוס לדיפולט (${DEFAULT_RE_MARKET_BENCHMARKS_2026.gapLoanTermYears} שנים)`}
+                            compact
+                          />
+                        </div>
                         <input
                           type="number"
                           min={1}
@@ -551,6 +593,23 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               step={0.1}
               unit="%"
               tooltip="הריבית הממוצעת המשוקללת של מסלולי המשכנתא."
+              resetControl={
+                <ResetDefaultButton
+                  isModified={
+                    Math.abs(
+                      inputs.annualInterestRate -
+                        DEFAULT_RE_MARKET_BENCHMARKS_2026.defaultMortgageRatePercent
+                    ) > 1e-6
+                  }
+                  onReset={() =>
+                    update(
+                      'annualInterestRate',
+                      DEFAULT_RE_MARKET_BENCHMARKS_2026.defaultMortgageRatePercent
+                    )
+                  }
+                  tooltip={`איפוס לדיפולט (${DEFAULT_RE_MARKET_BENCHMARKS_2026.defaultMortgageRatePercent}%)`}
+                />
+              }
             />
 
             {/* Simplified 2-Option Grace Mode Selector (Partial Grace vs No Grace) */}
@@ -694,6 +753,24 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               allowNegative
               badge={`מחיר מכירה צפוי: ${formatILS(defl(summary.expectedSalePrice))}`}
               badgeVariant="indigo"
+              resetControl={
+                <ResetDefaultButton
+                  isModified={
+                    Math.abs(
+                      inputs.annualAppreciation -
+                        DEFAULT_RE_MARKET_BENCHMARKS_2026.annualAppreciation
+                    ) > 1e-6
+                  }
+                  onReset={() =>
+                    onChange({
+                      ...inputs,
+                      salePriceMode: 'appreciation',
+                      annualAppreciation: DEFAULT_RE_MARKET_BENCHMARKS_2026.annualAppreciation,
+                    })
+                  }
+                  tooltip={`איפוס לדיפולט (${DEFAULT_RE_MARKET_BENCHMARKS_2026.annualAppreciation}%)`}
+                />
+              }
             />
           </div>
 
@@ -872,6 +949,16 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               max={20}
               step={1}
               unit="%"
+              resetControl={
+                <ResetDefaultButton
+                  isModified={
+                    Math.abs(inputs.vacancyRate - DEFAULT_RE_MARKET_BENCHMARKS_2026.vacancyRate) >
+                    1e-6
+                  }
+                  onReset={() => update('vacancyRate', DEFAULT_RE_MARKET_BENCHMARKS_2026.vacancyRate)}
+                  tooltip={`איפוס לדיפולט (${DEFAULT_RE_MARKET_BENCHMARKS_2026.vacancyRate}%)`}
+                />
+              }
             />
 
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
@@ -910,6 +997,24 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     step={1}
                     unit="%"
                     compact
+                    resetControl={
+                      <ResetDefaultButton
+                        isModified={
+                          Math.abs(
+                            inputs.handoverSoftnessDiscountPercent -
+                              DEFAULT_RE_MARKET_BENCHMARKS_2026.handoverSoftnessDiscountPercent
+                          ) > 1e-6
+                        }
+                        onReset={() =>
+                          update(
+                            'handoverSoftnessDiscountPercent',
+                            DEFAULT_RE_MARKET_BENCHMARKS_2026.handoverSoftnessDiscountPercent
+                          )
+                        }
+                        tooltip={`איפוס לדיפולט (-${DEFAULT_RE_MARKET_BENCHMARKS_2026.handoverSoftnessDiscountPercent}%)`}
+                        compact
+                      />
+                    }
                   />
                   <SliderInput
                     label="חודשים ריקים נוספים בשנה הראשונה"
@@ -1117,7 +1222,25 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               <div className="p-2.5 rounded-xl bg-white border border-slate-200/80 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs font-bold text-slate-800">מס רכישה (מדרגות 2026)</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-bold text-slate-800">מס רכישה (מדרגות 2026)</span>
+                      <ResetDefaultButton
+                        isModified={
+                          !inputs.purchaseTaxAuto ||
+                          inputs.isSingleHome !== DEFAULT_RE_EXPENSES_2026.isSingleHome
+                        }
+                        onReset={() =>
+                          onChange({
+                            ...inputs,
+                            purchaseTaxAuto: DEFAULT_RE_EXPENSES_2026.purchaseTaxAuto,
+                            isSingleHome: DEFAULT_RE_EXPENSES_2026.isSingleHome,
+                            purchaseTaxManual: DEFAULT_RE_EXPENSES_2026.purchaseTaxManual,
+                          })
+                        }
+                        tooltip="החזר לחישוב אוטומטי (דירה יחידה)"
+                        compact
+                      />
+                    </div>
                     <div className="text-[11px] text-indigo-700 font-semibold tabular-nums">
                       מחושב: {formatILS(summary.deductions.purchaseTax)}
                       {inputs.purchaseTaxAuto && inputs.isSingleHome && summary.deductions.purchaseTax === 0
@@ -1189,7 +1312,30 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               <div className="p-2.5 rounded-xl bg-white border border-slate-200/80 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs font-bold text-slate-800">עו&quot;ד קונה</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-bold text-slate-800">עו&quot;ד קונה</span>
+                      <ResetDefaultButton
+                        isModified={
+                          inputs.buyerLawyerMode !== DEFAULT_RE_EXPENSES_2026.buyerLawyerMode ||
+                          Math.abs(
+                            inputs.buyerLawyerPercent - DEFAULT_RE_EXPENSES_2026.buyerLawyerPercent
+                          ) > 1e-6 ||
+                          inputs.buyerLawyerIncludeVat !==
+                            DEFAULT_RE_EXPENSES_2026.buyerLawyerIncludeVat
+                        }
+                        onReset={() =>
+                          onChange({
+                            ...inputs,
+                            buyerLawyerMode: DEFAULT_RE_EXPENSES_2026.buyerLawyerMode,
+                            buyerLawyerPercent: DEFAULT_RE_EXPENSES_2026.buyerLawyerPercent,
+                            buyerLawyerIncludeVat: DEFAULT_RE_EXPENSES_2026.buyerLawyerIncludeVat,
+                            buyerLawyerFixed: DEFAULT_RE_EXPENSES_2026.buyerLawyerFixed,
+                          })
+                        }
+                        tooltip={`איפוס לדיפולט (${DEFAULT_RE_EXPENSES_2026.buyerLawyerPercent}% + מע"מ)`}
+                        compact
+                      />
+                    </div>
                     <div className="text-[11px] text-slate-500 tabular-nums">
                       בפועל: <strong className="text-slate-800">{formatILS(summary.deductions.buyerLawyerCost)}</strong>
                       {inputs.buyerLawyerMode === 'percent' && inputs.buyerLawyerIncludeVat
@@ -1264,6 +1410,18 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 step={200}
                 unit="₪"
                 compact
+                resetControl={
+                  <ResetDefaultButton
+                    isModified={
+                      inputs.contractorLawyerCost !== DEFAULT_RE_EXPENSES_2026.contractorLawyerCost
+                    }
+                    onReset={() =>
+                      update('contractorLawyerCost', DEFAULT_RE_EXPENSES_2026.contractorLawyerCost)
+                    }
+                    tooltip={`איפוס לדיפולט (${formatILS(DEFAULT_RE_EXPENSES_2026.contractorLawyerCost)})`}
+                    compact
+                  />
+                }
               />
 
               {/* 4. Mortgage Advisor */}
@@ -1276,6 +1434,18 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 step={500}
                 unit="₪"
                 compact
+                resetControl={
+                  <ResetDefaultButton
+                    isModified={
+                      inputs.mortgageAdvisorCost !== DEFAULT_RE_EXPENSES_2026.mortgageAdvisorCost
+                    }
+                    onReset={() =>
+                      update('mortgageAdvisorCost', DEFAULT_RE_EXPENSES_2026.mortgageAdvisorCost)
+                    }
+                    tooltip={`איפוס לדיפולט (${formatILS(DEFAULT_RE_EXPENSES_2026.mortgageAdvisorCost)})`}
+                    compact
+                  />
+                }
               />
 
               {/* 5. Bank, Appraisal, Notary & Registration */}
@@ -1288,6 +1458,22 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 step={250}
                 unit="₪"
                 compact
+                resetControl={
+                  <ResetDefaultButton
+                    isModified={
+                      inputs.bankAppraisalNotaryCost !==
+                      DEFAULT_RE_EXPENSES_2026.bankAppraisalNotaryCost
+                    }
+                    onReset={() =>
+                      update(
+                        'bankAppraisalNotaryCost',
+                        DEFAULT_RE_EXPENSES_2026.bankAppraisalNotaryCost
+                      )
+                    }
+                    tooltip={`איפוס לדיפולט (${formatILS(DEFAULT_RE_EXPENSES_2026.bankAppraisalNotaryCost)})`}
+                    compact
+                  />
+                }
               />
             </div>
 
@@ -1311,7 +1497,28 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               <div className="p-2.5 rounded-xl bg-white border border-slate-200/80 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs font-bold text-slate-800">מדד תשומות הבנייה</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-bold text-slate-800">מדד תשומות הבנייה</span>
+                      <ResetDefaultButton
+                        isModified={
+                          !inputs.autoCalculateMadad ||
+                          Math.abs(
+                            inputs.annualMadadRate -
+                              DEFAULT_RE_MARKET_BENCHMARKS_2026.annualMadadRate
+                          ) > 1e-6
+                        }
+                        onReset={() =>
+                          onChange({
+                            ...inputs,
+                            autoCalculateMadad:
+                              DEFAULT_RE_MARKET_BENCHMARKS_2026.autoCalculateMadad,
+                            annualMadadRate: DEFAULT_RE_MARKET_BENCHMARKS_2026.annualMadadRate,
+                          })
+                        }
+                        tooltip={`החזר לחישוב אוטומטי (${DEFAULT_RE_MARKET_BENCHMARKS_2026.annualMadadRate}%)`}
+                        compact
+                      />
+                    </div>
                     <div className="text-[11px] text-indigo-700 font-semibold tabular-nums">
                       {inputs.autoCalculateMadad
                         ? `אוטומטי: ${formatILS(summary.totalAutoMadad)} (0% ל-20% • 50% ל-80%)`
@@ -1374,6 +1581,22 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 step={500}
                 unit="₪"
                 compact
+                resetControl={
+                  <ResetDefaultButton
+                    isModified={
+                      inputs.utilitiesConnectionCost !==
+                      DEFAULT_RE_EXPENSES_2026.utilitiesConnectionCost
+                    }
+                    onReset={() =>
+                      update(
+                        'utilitiesConnectionCost',
+                        DEFAULT_RE_EXPENSES_2026.utilitiesConnectionCost
+                      )
+                    }
+                    tooltip={`איפוס לדיפולט (${formatILS(DEFAULT_RE_EXPENSES_2026.utilitiesConnectionCost)})`}
+                    compact
+                  />
+                }
               />
 
               {/* 8. Home Inspection Engineer */}
@@ -1386,6 +1609,18 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 step={250}
                 unit="₪"
                 compact
+                resetControl={
+                  <ResetDefaultButton
+                    isModified={
+                      inputs.homeInspectionCost !== DEFAULT_RE_EXPENSES_2026.homeInspectionCost
+                    }
+                    onReset={() =>
+                      update('homeInspectionCost', DEFAULT_RE_EXPENSES_2026.homeInspectionCost)
+                    }
+                    tooltip={`איפוס לדיפולט (${formatILS(DEFAULT_RE_EXPENSES_2026.homeInspectionCost)})`}
+                    compact
+                  />
+                }
               />
 
               {/* 9. Rental Fit-Out / Essentials */}
@@ -1398,6 +1633,16 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 step={1_000}
                 unit="₪"
                 compact
+                resetControl={
+                  <ResetDefaultButton
+                    isModified={inputs.rentalFitOutCost !== DEFAULT_RE_EXPENSES_2026.rentalFitOutCost}
+                    onReset={() =>
+                      update('rentalFitOutCost', DEFAULT_RE_EXPENSES_2026.rentalFitOutCost)
+                    }
+                    tooltip={`איפוס לדיפולט (${formatILS(DEFAULT_RE_EXPENSES_2026.rentalFitOutCost)})`}
+                    compact
+                  />
+                }
               />
             </div>
 
@@ -1411,8 +1656,22 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               <div className="p-2.5 rounded-xl bg-white border border-slate-200/80 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs font-bold text-slate-800">
-                      מס הכנסה על שכירות (תקרת פטור 5,654 ₪/ח׳)
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-bold text-slate-800">
+                        מס הכנסה על שכירות (תקרת פטור 5,654 ₪/ח׳)
+                      </span>
+                      <ResetDefaultButton
+                        isModified={!inputs.autoRentalTax}
+                        onReset={() =>
+                          onChange({
+                            ...inputs,
+                            autoRentalTax: DEFAULT_RE_EXPENSES_2026.autoRentalTax,
+                            manualMonthlyRentalTax: DEFAULT_RE_EXPENSES_2026.manualMonthlyRentalTax,
+                          })
+                        }
+                        tooltip="החזר לחישוב אוטומטי"
+                        compact
+                      />
                     </div>
                     <div className="text-[11px] text-slate-600 tabular-nums">
                       {inputs.autoRentalTax
@@ -1468,6 +1727,14 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 unit="₪"
                 compact
                 tooltip='הערכה שמרנית למכירה (עו"ד מכירה ~15,000 ₪ + תיווך מקומי או ריענון קל). ניתן לאפס ל-0 ₪.'
+                resetControl={
+                  <ResetDefaultButton
+                    isModified={inputs.sellingCosts !== DEFAULT_RE_EXPENSES_2026.sellingCosts}
+                    onReset={() => update('sellingCosts', DEFAULT_RE_EXPENSES_2026.sellingCosts)}
+                    tooltip={`איפוס לדיפולט (${formatILS(DEFAULT_RE_EXPENSES_2026.sellingCosts)})`}
+                    compact
+                  />
+                }
               />
 
               {/* 12. Mortgage Term & Insurance */}
@@ -1491,6 +1758,22 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 step={10}
                 unit="₪"
                 compact
+                resetControl={
+                  <ResetDefaultButton
+                    isModified={
+                      inputs.monthlyInsurance !==
+                      DEFAULT_RE_MARKET_BENCHMARKS_2026.monthlyInsurance
+                    }
+                    onReset={() =>
+                      update(
+                        'monthlyInsurance',
+                        DEFAULT_RE_MARKET_BENCHMARKS_2026.monthlyInsurance
+                      )
+                    }
+                    tooltip={`איפוס לדיפולט (${formatILS(DEFAULT_RE_MARKET_BENCHMARKS_2026.monthlyInsurance)}/ח׳)`}
+                    compact
+                  />
+                }
               />
 
               {/* 13. Capital Gains Tax (Exempt toggle + Manual Override) */}
@@ -1499,8 +1782,25 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                   <div className="flex items-center gap-2">
                     <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                     <div>
-                      <div className="text-xs font-bold text-slate-800">
-                        מס שבח במכירה (25% ריאלי / פטור יחידה)
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-bold text-slate-800">
+                          מס שבח במכירה (25% ריאלי / פטור יחידה)
+                        </span>
+                        <ResetDefaultButton
+                          isModified={
+                            !inputs.capitalGainsTaxAuto || !inputs.capitalGainsTaxExempt
+                          }
+                          onReset={() =>
+                            onChange({
+                              ...inputs,
+                              capitalGainsTaxAuto: true,
+                              capitalGainsTaxExempt: true,
+                              capitalGainsTaxManual: 0,
+                            })
+                          }
+                          tooltip="החזר לחישוב אוטומטי (פטור דירה יחידה)"
+                          compact
+                        />
                       </div>
                       <div className="text-[11px] text-slate-500 tabular-nums">
                         {inputs.capitalGainsTaxAuto
@@ -1574,7 +1874,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:text-indigo-700 hover:bg-indigo-50/70 rounded-lg transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>שחזר ברירות מחדל להוצאות</span>
+                <span>איפוס הוצאות ומיסים לדיפולט</span>
               </button>
             </div>
           </AccordionSection>
@@ -1624,7 +1924,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
 
             <NetProfitDisclaimer
               testId="tab1-net-disclaimer"
-              summaryLine={`כולל ניכוי ${formatILS(d.totalAncillaryCosts)} נלוות ורכישה (מס רכישה, עו"ד, מדד, אבזור), ${formatILS(d.totalMortgageInterest + d.totalMortgageInsurance + d.totalGapLoanInterest)} ריביות וביטוחים ו-${formatILS(d.sellingCosts + d.capitalGainsTax + d.totalRentalIncomeTax)} מכירה ומיסים.`}
+              summaryLine={`כולל ניכוי ${formatILS(defl(d.totalAncillaryCosts))} נלוות ורכישה (מס רכישה, עו"ד, מדד, אבזור), ${formatILS(defl(d.totalMortgageInterest + d.totalMortgageInsurance + d.totalGapLoanInterest))} ריביות וביטוחים ו-${formatILS(defl(d.sellingCosts + d.capitalGainsTax + d.totalRentalIncomeTax))} מכירה ומיסים.`}
               lines={reDeductionLines}
               confirmationText="כל הוצאות הרכישה, המדד, הריביות, הביטוחים, בלת״מ ומס שכירות, עלויות המכירה ומס השבח כבר נוכו מהרווח הנקי המוצג למעלה (אפס ספירה כפולה)."
             />

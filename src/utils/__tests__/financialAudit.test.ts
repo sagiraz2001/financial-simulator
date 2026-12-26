@@ -3,8 +3,10 @@ import {
   BENCHMARK_METADATA,
   calculateIsraeliMonthlyRentalTax,
   calculateIsraeliPurchaseTax,
+  DEFAULT_RE_MARKET_BENCHMARKS_2026,
   ISRAELI_MACRO,
   ISRAELI_RENTAL_TAX_2026,
+  MACRO_BENCHMARK_SNAPSHOT,
 } from '../../config/israeliBenchmarks';
 import {
   DEFAULT_CONTRACT_MILESTONES,
@@ -48,6 +50,11 @@ describe('4-Agent Financial Math, Tax & SSOT Audit Suite', () => {
       expect(ISRAELI_MACRO.boiBaseRatePercent).toBe(3.25);
       expect(ISRAELI_MACRO.primeRatePercent).toBe(4.75);
       expect(ISRAELI_MACRO.defaultMortgageRatePercent).toBe(4.7);
+      expect(DEFAULT_RE_MARKET_BENCHMARKS_2026.defaultMortgageRatePercent).toBe(4.7);
+      expect(DEFAULT_REAL_ESTATE_INPUTS.annualInterestRate).toBe(4.7);
+      expect(MACRO_BENCHMARK_SNAPSHOT.defaultMortgageRate).toBe('4.7%');
+      expect(JSON.stringify(MACRO_BENCHMARK_SNAPSHOT)).not.toContain('3.25');
+      expect(BENCHMARK_METADATA.sources.boi).not.toContain('3.25');
       expect(ISRAELI_MACRO.vatRatePercent).toBe(18);
       expect(ISRAELI_RENTAL_TAX_2026.monthlyExemptionCeiling).toBe(5_654);
     });

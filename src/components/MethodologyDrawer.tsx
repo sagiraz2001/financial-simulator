@@ -34,7 +34,8 @@ export const MethodologyDrawer: React.FC = () => {
             </div>
             <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums text-slate-700">
               <span>
-                ריבית בנק ישראל: <strong>{MACRO_BENCHMARK_SNAPSHOT.boiRate}</strong>
+                ריבית משכנתא משוקללת (ברירת מחדל):{' '}
+                <strong>{MACRO_BENCHMARK_SNAPSHOT.defaultMortgageRate}</strong>
               </span>
               <span>
                 ריבית פריים: <strong>{MACRO_BENCHMARK_SNAPSHOT.primeRate}</strong>

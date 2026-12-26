@@ -26,7 +26,7 @@ export const BENCHMARK_METADATA: BenchmarkMetadata = {
   asOf: '2026-12',
   updatedLabelHe: 'דצמבר 2026',
   sources: {
-    boi: 'בנק ישראל — החלטת ריבית נוב׳ 2026 (3.25%, פריים 4.75%)',
+    boi: 'בנק ישראל — סביבת ריבית ופריים (נוב׳ 2026, פריים 4.75%)',
     taxAuthorityPurchaseTax:
       'רשות המסים — הוראת ביצוע מיסוי מקרקעין 1/2026 (מדרגות מוקפאות 16.01.2025–15.01.2028)',
     taxAuthorityRentalTax:
@@ -44,6 +44,19 @@ export const ISRAELI_MACRO = {
   defaultInflationPercent: 2.5,
   defaultMadadRatePercent: 2.5,
   inflationTargetLabel: '1%–3% (ברירת מחדל: 2.5%)',
+} as const;
+
+export const DEFAULT_RE_MARKET_BENCHMARKS_2026 = {
+  defaultMortgageRatePercent: ISRAELI_MACRO.defaultMortgageRatePercent,
+  gapLoanInterestRate: 6.5,
+  gapLoanTermYears: 5,
+  annualAppreciation: 2.0,
+  autoCalculateMadad: true,
+  annualMadadRate: ISRAELI_MACRO.defaultMadadRatePercent,
+  monthlyInsurance: 200,
+  vacancyRate: 5,
+  holdRentGrowthRate: 2.5,
+  handoverSoftnessDiscountPercent: 15,
 } as const;
 
 /**
@@ -223,7 +236,7 @@ export const ISRAELI_RISK_PROFILES_2026: RiskProfilePreset[] = [
     managementFee: 0.15,
     defaultTaxTrack: 'real25',
     taxNote: 'בקרן כספית המס הוא 25% ריאלי מעל האינפלציה; בפיקדון בנקאי לא צמוד 15% נומינלי.',
-    basisTooltip: 'נגזר מריבית בנק ישראל (3.25%, דצמבר 2026); דמי הניהול מנוכים בנוסף בחישוב הנטו.',
+    basisTooltip: 'נגזר מתשואת הקרנות הכספיות השקליות (דצמבר 2026); דמי הניהול מנוכים בנוסף בחישוב הנטו.',
   },
   {
     id: 'general',
@@ -311,9 +324,16 @@ export const ISRAELI_RISK_PROFILES_2026: RiskProfilePreset[] = [
   },
 ];
 
+export function getRiskProfileDefaults(profileId: RiskProfileId): RiskProfilePreset {
+  return (
+    ISRAELI_RISK_PROFILES_2026.find((p) => p.id === profileId) ??
+    ISRAELI_RISK_PROFILES_2026.find((p) => p.id === 'sp500')!
+  );
+}
+
 export const MACRO_BENCHMARK_SNAPSHOT = {
   updatedLabel: BENCHMARK_METADATA.updatedLabelHe,
-  boiRate: `${ISRAELI_MACRO.boiBaseRatePercent}%`,
+  defaultMortgageRate: `${ISRAELI_MACRO.defaultMortgageRatePercent}%`,
   primeRate: `${ISRAELI_MACRO.primeRatePercent}%`,
   vatRate: `${ISRAELI_MACRO.vatRatePercent}%`,
   purchaseTaxSingleExemptCeiling: '1,978,745 ₪',

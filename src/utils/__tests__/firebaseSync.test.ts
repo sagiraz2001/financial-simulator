@@ -52,10 +52,17 @@ import { mergeWithDefaults } from '../../hooks/useSimulatorStorage';
 import {
   DEFAULT_CONTRACT_MILESTONES,
   DEFAULT_GLOBAL_SETTINGS,
+  DEFAULT_REAL_ESTATE_EXPENSE_FIELDS,
   DEFAULT_SIMULATOR_STATE,
   SavedScenario,
   SimulatorState,
 } from '../../types/simulator';
+import {
+  DEFAULT_RE_MARKET_BENCHMARKS_2026,
+  getRiskProfileDefaults,
+  ISRAELI_CAPITAL_GAINS_TAX,
+  ISRAELI_MACRO,
+} from '../../config/israeliBenchmarks';
 import { calculateRealEstate } from '../mortgageEngine';
 import { calculateCapitalMarket } from '../investmentEngine';
 import { calculateComparison } from '../comparisonEngine';
@@ -512,5 +519,175 @@ describe('Firebase Safe Initialization, Migration, Sanitization & SSOT Hydration
     expect(compCustom.realEstateNetProfitReal).toBe(reRes.netProfitReal);
     expect(compCustom.capitalMarketNetProfit).toBe(invRes.netProfitNominal);
     expect(compCustom.capitalMarketNetProfitReal).toBe(invRes.netProfitReal);
+  });
+
+  it('persists per-parameter & section resets to Firestore immediately without touching personal inputs', async () => {
+    const fakeDb = {} as Firestore;
+    const uid = 'uid-reset-audit';
+    mockSetDoc.mockReset();
+    mockSetDoc.mockResolvedValue(undefined);
+
+    // 1. User customizes BOTH personal inputs AND market/expense/tax benchmarks
+    const editedState: SimulatorState = {
+      ...DEFAULT_SIMULATOR_STATE,
+      realEstate: {
+        ...DEFAULT_SIMULATOR_STATE.realEstate,
+        // Personal inputs (MUST NOT be touched by benchmark/expense resets)
+        contractPrice: 2_150_000,
+        marketValue: 2_650_000,
+        initialEquity: 450_000,
+        netIncome: 33_500,
+        expectedRent: 6_300,
+        // Benchmark & statutory expense overrides (SHOULD reset cleanly)
+        annualInterestRate: 5.8,
+        gapLoanInterestRate: 8.25,
+        gapLoanTermYears: 7,
+        annualAppreciation: 4.5,
+        autoCalculateMadad: false,
+        annualMadadRate: 4.0,
+        manualMadadCost: 75_000,
+        monthlyInsurance: 380,
+        purchaseTaxAuto: false,
+        isSingleHome: false,
+        purchaseTaxManual: 172_000,
+        buyerLawyerMode: 'fixed',
+        buyerLawyerFixed: 25_000,
+        contractorLawyerCost: 9_000,
+        utilitiesConnectionCost: 8_500,
+        homeInspectionCost: 3_500,
+        mortgageAdvisorCost: 11_000,
+        bankAppraisalNotaryCost: 6_000,
+        rentalFitOutCost: 55_000,
+        sellingCosts: 60_000,
+        capitalGainsTaxAuto: false,
+        capitalGainsTaxExempt: false,
+        capitalGainsTaxManual: 45_000,
+        vacancyRate: 12,
+        autoRentalTax: false,
+        manualMonthlyRentalTax: 650,
+        holdRentGrowthRate: 4.0,
+        handoverSoftnessDiscountPercent: 22,
+      },
+      investment: {
+        ...DEFAULT_SIMULATOR_STATE.investment,
+        // Personal inputs (MUST NOT be touched by Tab 2 track/tax reset)
+        initialLumpSum: 420_000,
+        monthlyContribution: 4_500,
+        horizonYears: 12,
+        depositStepUps: [
+          { id: 's1', timingType: 'year', timingValue: 3, mode: 'add', amount: 1_500 },
+        ],
+        // Benchmark & tax overrides (SHOULD reset to active track defaults)
+        riskProfile: 'general',
+        expectedAnnualReturn: 11.2,
+        volatilityRange: 6.5,
+        annualManagementFee: 1.4,
+        tradingFeePercent: 0.35,
+        annualInflation: 4.1,
+        taxTrack: 'nominal15',
+        customTaxRateEnabled: true,
+        customTaxRatePercent: 30,
+        customTaxIsReal: false,
+      },
+    };
+
+    // Save edited state to cloud
+    await saveCloudState(fakeDb, uid, editedState, 'תרחיש ערוך');
+    const editedPayload = mockSetDoc.mock.calls[0][1];
+    mockGetDoc.mockResolvedValueOnce({
+      exists: () => true,
+      data: () => ({ state: editedPayload.state, activeScenarioName: editedPayload.activeScenarioName }),
+    });
+    const loadedEdited = await loadCloudState(fakeDb, uid, mergeWithDefaults);
+    expect(loadedEdited.state?.realEstate.annualInterestRate).toBe(5.8);
+    expect(loadedEdited.state?.investment.expectedAnnualReturn).toBe(11.2);
+
+    // 2. Apply Tab 1 section & financing benchmark resets + Tab 2 track & tax reset
+    const generalDefaults = getRiskProfileDefaults('general');
+    const afterResetState: SimulatorState = {
+      ...editedState,
+      realEstate: {
+        ...editedState.realEstate,
+        ...DEFAULT_REAL_ESTATE_EXPENSE_FIELDS,
+        annualInterestRate: DEFAULT_RE_MARKET_BENCHMARKS_2026.defaultMortgageRatePercent,
+        gapLoanInterestRate: DEFAULT_RE_MARKET_BENCHMARKS_2026.gapLoanInterestRate,
+        gapLoanTermYears: DEFAULT_RE_MARKET_BENCHMARKS_2026.gapLoanTermYears,
+        annualAppreciation: DEFAULT_RE_MARKET_BENCHMARKS_2026.annualAppreciation,
+        vacancyRate: DEFAULT_RE_MARKET_BENCHMARKS_2026.vacancyRate,
+        holdRentGrowthRate: DEFAULT_RE_MARKET_BENCHMARKS_2026.holdRentGrowthRate,
+        handoverSoftnessDiscountPercent:
+          DEFAULT_RE_MARKET_BENCHMARKS_2026.handoverSoftnessDiscountPercent,
+      },
+      investment: {
+        ...editedState.investment,
+        expectedAnnualReturn: generalDefaults.returnRate,
+        volatilityRange: generalDefaults.volatility,
+        annualManagementFee: generalDefaults.managementFee,
+        tradingFeePercent: ISRAELI_CAPITAL_GAINS_TAX.defaultTradingFeePercent,
+        annualInflation: ISRAELI_MACRO.defaultInflationPercent,
+        taxTrack: generalDefaults.defaultTaxTrack,
+        customTaxRateEnabled: false,
+        customTaxRatePercent: 25,
+        customTaxIsReal: true,
+      },
+    };
+
+    // Immediately persist reset state to Firestore & verify zero undefined/non-finite
+    await saveCloudState(fakeDb, uid, afterResetState, 'תרחיש ערוך');
+    const resetPayload = mockSetDoc.mock.calls[1][1];
+    expect(resetPayload).toBeDefined();
+    assertNoUndefinedOrNonFinite(resetPayload);
+
+    // 3. Reload/hydrate from Firestore and verify defaults persist & personal data stayed intact
+    mockGetDoc.mockResolvedValueOnce({
+      exists: () => true,
+      data: () => ({ state: resetPayload.state, activeScenarioName: resetPayload.activeScenarioName }),
+    });
+    const reloaded = await loadCloudState(fakeDb, uid, mergeWithDefaults);
+    expect(reloaded.exists).toBe(true);
+    const h = reloaded.state!;
+
+    // Personal inputs untouched
+    expect(h.realEstate.contractPrice).toBe(2_150_000);
+    expect(h.realEstate.marketValue).toBe(2_650_000);
+    expect(h.realEstate.initialEquity).toBe(450_000);
+    expect(h.realEstate.netIncome).toBe(33_500);
+    expect(h.realEstate.expectedRent).toBe(6_300);
+    expect(h.investment.initialLumpSum).toBe(420_000);
+    expect(h.investment.monthlyContribution).toBe(4_500);
+    expect(h.investment.horizonYears).toBe(12);
+    expect(h.investment.depositStepUps).toHaveLength(1);
+
+    // Benchmarks & taxes restored to canonical defaults
+    expect(h.realEstate.annualInterestRate).toBe(4.7);
+    expect(h.realEstate.gapLoanInterestRate).toBe(6.5);
+    expect(h.realEstate.gapLoanTermYears).toBe(5);
+    expect(h.realEstate.annualAppreciation).toBe(2.0);
+    expect(h.realEstate.autoCalculateMadad).toBe(true);
+    expect(h.realEstate.annualMadadRate).toBe(2.5);
+    expect(h.realEstate.monthlyInsurance).toBe(200);
+    expect(h.realEstate.purchaseTaxAuto).toBe(true);
+    expect(h.realEstate.isSingleHome).toBe(true);
+    expect(h.realEstate.contractorLawyerCost).toBe(6_200);
+    expect(h.realEstate.utilitiesConnectionCost).toBe(5_000);
+    expect(h.realEstate.homeInspectionCost).toBe(2_000);
+    expect(h.realEstate.mortgageAdvisorCost).toBe(7_000);
+    expect(h.realEstate.bankAppraisalNotaryCost).toBe(3_500);
+    expect(h.realEstate.rentalFitOutCost).toBe(35_000);
+    expect(h.realEstate.sellingCosts).toBe(35_000);
+    expect(h.realEstate.capitalGainsTaxAuto).toBe(true);
+    expect(h.realEstate.capitalGainsTaxExempt).toBe(true);
+    expect(h.realEstate.autoRentalTax).toBe(true);
+    expect(h.realEstate.vacancyRate).toBe(5);
+    expect(h.realEstate.holdRentGrowthRate).toBe(2.5);
+    expect(h.realEstate.handoverSoftnessDiscountPercent).toBe(15);
+
+    expect(h.investment.expectedAnnualReturn).toBe(6.8);
+    expect(h.investment.volatilityRange).toBe(2.0);
+    expect(h.investment.annualManagementFee).toBe(0.6);
+    expect(h.investment.tradingFeePercent).toBe(0);
+    expect(h.investment.annualInflation).toBe(2.5);
+    expect(h.investment.taxTrack).toBe('real25');
+    expect(h.investment.customTaxRateEnabled).toBe(false);
   });
 });

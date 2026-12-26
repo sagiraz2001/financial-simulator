@@ -1,7 +1,7 @@
 # Architecture & Financial Math Invariants
 
 ## Single Source of Truth (SSOT) Data Flow
-- **Benchmarks (`src/config/israeliBenchmarks.ts`)**: Single config for Dec 2026 Israeli macro/tax figures (BOI `3.25%`, Prime `4.75%`, VAT `18%`, 2026 Purchase Tax brackets with `1,978,745 ₪` single-home ceiling, Rental Tax ceiling `5,654 ₪/mo`, GemelNet tracks) + pure statutory helpers.
+- **Benchmarks (`src/config/israeliBenchmarks.ts`)**: Single config for Dec 2026 Israeli macro/tax figures (default mortgage `4.7%`, Prime `4.75%`, VAT `18%`, 2026 Purchase Tax brackets with `1,978,745 ₪` single-home ceiling, Rental Tax ceiling `5,654 ₪/mo`, GemelNet tracks, `DEFAULT_RE_MARKET_BENCHMARKS_2026`, `getRiskProfileDefaults`) + pure statutory helpers.
 - **Central Store (`src/hooks/useFinancialSimulation.ts`)**: Computes memoized `realEstateResult`, `capitalMarketResult`, `holdVsSellResult`, and `comparisonResult` ONCE from canonical state + `globalSettings` (`showRealValues`, `annualInflation`).
 - **Zero Drift Rule**: Tab 3 (`comparisonEngine.ts`), disclaimers (`NetProfitDisclaimer.tsx`), Excel (`exportExcel.ts`), and PDF (`PdfReportTemplate.tsx`) read directly from these SSOT results — never pre-expense or recomputed figures.
   - Tab 3 Real Estate Net Profit `===` Tab 1 Net Profit (`0 ₪` diff).

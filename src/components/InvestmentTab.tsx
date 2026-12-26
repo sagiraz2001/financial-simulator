@@ -13,7 +13,6 @@ import {
 } from 'recharts';
 import { Landmark, HelpCircle, Info, Plus, Trash2, Sparkles, AlertTriangle, RotateCcw } from 'lucide-react';
 import {
-  DEFAULT_INVESTMENT_INPUTS,
   DepositStepUpRule,
   InvestmentInputs,
   InvestmentSummary,
@@ -21,12 +20,17 @@ import {
   RiskProfileId,
   TaxTrack,
 } from '../types/simulator';
-import { ISRAELI_CAPITAL_GAINS_TAX } from '../config/israeliBenchmarks';
+import {
+  getRiskProfileDefaults,
+  ISRAELI_CAPITAL_GAINS_TAX,
+  ISRAELI_MACRO,
+} from '../config/israeliBenchmarks';
 import { deflateToToday, formatCompactILS, formatILS, formatPercent } from '../utils/formatters';
 import { SliderInput } from './SliderInput';
 import { AccordionSection } from './AccordionSection';
 import { MethodologyDrawer } from './MethodologyDrawer';
 import { DeductionReceiptLine, NetProfitDisclaimer } from './NetProfitDisclaimer';
+import { ResetDefaultButton } from './ResetDefaultButton';
 
 interface InvestmentTabProps {
   inputs: InvestmentInputs;
@@ -51,6 +55,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
   const coreTracks = RISK_PROFILES.filter((p) => p.tier === 'core');
   const secondaryTracks = RISK_PROFILES.filter((p) => p.tier === 'secondary');
   const activePreset = RISK_PROFILES.find((p) => p.id === inputs.riskProfile);
+  const trackDefaults = getRiskProfileDefaults(inputs.riskProfile);
   const isSecondaryActive = secondaryTracks.some((p) => p.id === inputs.riskProfile);
   const stepUps = inputs.depositStepUps ?? [];
 
@@ -66,26 +71,18 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
     onChange(next);
   };
 
-  const resetTaxAndFeeDefaults = () => {
-    const presetFee =
-      activePreset && activePreset.id !== 'custom'
-        ? activePreset.managementFee
-        : DEFAULT_INVESTMENT_INPUTS.annualManagementFee;
-    const presetVol =
-      activePreset && activePreset.id !== 'custom'
-        ? activePreset.volatility
-        : DEFAULT_INVESTMENT_INPUTS.volatilityRange;
-    const presetTax = activePreset?.defaultTaxTrack ?? DEFAULT_INVESTMENT_INPUTS.taxTrack;
+  const resetTrackAndTaxDefaults = () => {
     onChange({
       ...inputs,
-      taxTrack: presetTax,
+      expectedAnnualReturn: trackDefaults.returnRate,
+      volatilityRange: trackDefaults.volatility,
+      annualManagementFee: trackDefaults.managementFee,
+      tradingFeePercent: ISRAELI_CAPITAL_GAINS_TAX.defaultTradingFeePercent,
+      annualInflation: ISRAELI_MACRO.defaultInflationPercent,
+      taxTrack: trackDefaults.defaultTaxTrack,
       customTaxRateEnabled: false,
       customTaxRatePercent: 25,
       customTaxIsReal: true,
-      annualManagementFee: presetFee,
-      tradingFeePercent: 0,
-      annualInflation: DEFAULT_INVESTMENT_INPUTS.annualInflation,
-      volatilityRange: presetVol,
     });
   };
 
@@ -532,6 +529,13 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
               max={18}
               step={0.1}
               unit="%"
+              resetControl={
+                <ResetDefaultButton
+                  isModified={Math.abs(inputs.expectedAnnualReturn - trackDefaults.returnRate) > 1e-6}
+                  onReset={() => onChange({ ...inputs, expectedAnnualReturn: trackDefaults.returnRate })}
+                  tooltip={`איפוס לדיפולט (${trackDefaults.returnRate}%)`}
+                />
+              }
             />
           </div>
 
@@ -545,9 +549,28 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
           >
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-slate-700">
-                  מסלול מיסוי ישראלי בעת פדיון
-                </label>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <label className="text-xs font-semibold text-slate-700">
+                    מסלול מיסוי ישראלי בעת פדיון
+                  </label>
+                  <ResetDefaultButton
+                    isModified={
+                      inputs.customTaxRateEnabled ||
+                      inputs.taxTrack !== trackDefaults.defaultTaxTrack
+                    }
+                    onReset={() =>
+                      onChange({
+                        ...inputs,
+                        taxTrack: trackDefaults.defaultTaxTrack,
+                        customTaxRateEnabled: false,
+                        customTaxRatePercent: 25,
+                        customTaxIsReal: true,
+                      })
+                    }
+                    tooltip="איפוס לדיפולט (25% ריאלי)"
+                    compact
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={() => update('customTaxRateEnabled', !inputs.customTaxRateEnabled)}
@@ -645,6 +668,18 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 step={0.05}
                 unit="%"
                 compact
+                resetControl={
+                  <ResetDefaultButton
+                    isModified={
+                      Math.abs(inputs.annualManagementFee - trackDefaults.managementFee) > 1e-6
+                    }
+                    onReset={() =>
+                      onChange({ ...inputs, annualManagementFee: trackDefaults.managementFee })
+                    }
+                    tooltip={`איפוס לדיפולט (${trackDefaults.managementFee}%)`}
+                    compact
+                  />
+                }
               />
               <div className="text-[11px] text-slate-500 tabular-nums px-1">
                 עלות מצטברת מול 0% ד&quot;נ (כולל אובדן ריבית דריבית{showRealValues ? ' • ריאלי 2026' : ''}):{' '}
@@ -662,6 +697,21 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
               unit="%"
               compact
               tooltip='ברירת מחדל 0% לקופת גמל להשקעה / פוליסת חיסכון. בתיק מסחר עצמאי ניתן להזין עמלת קנייה ומכירה (למשל 0.08%–0.1%).'
+              resetControl={
+                <ResetDefaultButton
+                  isModified={
+                    Math.abs(
+                      (inputs.tradingFeePercent ?? 0) -
+                        ISRAELI_CAPITAL_GAINS_TAX.defaultTradingFeePercent
+                    ) > 1e-6
+                  }
+                  onReset={() =>
+                    update('tradingFeePercent', ISRAELI_CAPITAL_GAINS_TAX.defaultTradingFeePercent)
+                  }
+                  tooltip={`איפוס לדיפולט (${ISRAELI_CAPITAL_GAINS_TAX.defaultTradingFeePercent}%)`}
+                  compact
+                />
+              }
             />
 
             <SliderInput
@@ -673,6 +723,18 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
               step={0.1}
               unit="%"
               compact
+              resetControl={
+                <ResetDefaultButton
+                  isModified={
+                    Math.abs(inputs.annualInflation - ISRAELI_MACRO.defaultInflationPercent) > 1e-6
+                  }
+                  onReset={() =>
+                    update('annualInflation', ISRAELI_MACRO.defaultInflationPercent)
+                  }
+                  tooltip={`איפוס לדיפולט (${ISRAELI_MACRO.defaultInflationPercent}%)`}
+                  compact
+                />
+              }
             />
 
             <SliderInput
@@ -684,16 +746,26 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
               step={0.25}
               unit="%"
               compact
+              resetControl={
+                <ResetDefaultButton
+                  isModified={Math.abs(inputs.volatilityRange - trackDefaults.volatility) > 1e-6}
+                  onReset={() =>
+                    onChange({ ...inputs, volatilityRange: trackDefaults.volatility })
+                  }
+                  tooltip={`איפוס לדיפולט (${trackDefaults.volatility}%)`}
+                  compact
+                />
+              }
             />
 
             <div className="pt-2 border-t border-slate-100 flex justify-end">
               <button
                 type="button"
-                onClick={resetTaxAndFeeDefaults}
+                onClick={resetTrackAndTaxDefaults}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:text-indigo-700 hover:bg-indigo-50/70 rounded-lg transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>שחזר ברירות מחדל למס ועמלות</span>
+                <span>איפוס נתוני מסלול ומיסוי לדיפולט</span>
               </button>
             </div>
           </AccordionSection>

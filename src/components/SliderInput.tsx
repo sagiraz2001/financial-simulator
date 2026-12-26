@@ -15,6 +15,7 @@ interface SliderInputProps {
   allowNegative?: boolean;
   compact?: boolean;
   disabled?: boolean;
+  resetControl?: React.ReactNode;
 }
 
 export const SliderInput: React.FC<SliderInputProps> = ({
@@ -31,6 +32,7 @@ export const SliderInput: React.FC<SliderInputProps> = ({
   allowNegative = false,
   compact = false,
   disabled = false,
+  resetControl,
 }) => {
   const safeValue = Number.isFinite(value) ? value : min;
   const maxReasonableAbs = Math.max(Math.abs(max) * 100, 1_000_000_000);
@@ -111,6 +113,7 @@ export const SliderInput: React.FC<SliderInputProps> = ({
               )}
             </div>
           )}
+          {resetControl}
         </div>
 
         <div className="relative flex items-center shrink-0">

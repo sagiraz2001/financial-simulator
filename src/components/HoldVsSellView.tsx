@@ -16,7 +16,9 @@ import {
   RISK_PROFILES,
   RiskProfileId,
 } from '../types/simulator';
+import { DEFAULT_RE_MARKET_BENCHMARKS_2026 } from '../config/israeliBenchmarks';
 import { deflateToToday, formatCompactILS, formatILS } from '../utils/formatters';
+import { ResetDefaultButton } from './ResetDefaultButton';
 import { SliderInput } from './SliderInput';
 
 interface HoldVsSellViewProps {
@@ -85,6 +87,14 @@ export const HoldVsSellView: React.FC<HoldVsSellViewProps> = ({
           step={0.25}
           unit="%"
           compact
+          resetControl={
+            <ResetDefaultButton
+              isModified={Math.abs(rentGrowthRate - DEFAULT_RE_MARKET_BENCHMARKS_2026.holdRentGrowthRate) > 1e-6}
+              onReset={() => onRentGrowthChange(DEFAULT_RE_MARKET_BENCHMARKS_2026.holdRentGrowthRate)}
+              tooltip={`איפוס לדיפולט (${DEFAULT_RE_MARKET_BENCHMARKS_2026.holdRentGrowthRate}%)`}
+              compact
+            />
+          }
         />
         <div className="space-y-1.5">
           <label className="text-xs font-semibold text-slate-700 block">
