@@ -12,3 +12,4 @@
   - Advanced drawers (dates/milestones, household expenses, itemized closing costs, investment tax/fees) stay collapsed by default.
 - **Real Estate Capital Gains Tax (`מס שבח`)**: Modeled as `25%` real tax above CPI-indexed purchase basis when non-exempt, matching Israeli Land Appreciation Tax law.
 - **LocalStorage v2 Migration**: `useSimulatorStorage.ts` uses `dira_simulator_state_v2` with automatic fallback/merge from v1 saved state and scenarios.
+- **Optional Firebase Auth & Firestore Sync**: Added Google Sign-In (popup with redirect fallback) + `1200ms`-debounced Firestore sync under `users/{uid}` while preserving 100% guest `localStorage` usability when unauthenticated or unconfigured.

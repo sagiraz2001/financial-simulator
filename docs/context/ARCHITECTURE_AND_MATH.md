@@ -20,7 +20,15 @@
    - `25%` Real Tax indexes EVERY deposit individually to CPI from deposit month to exit, capped at nominal gain (`0 ₪` if inflation > return). `15%` Nominal & `0%` Exempt (Keren Hishtalmut `<6y` alert) also supported.
 5. **Mirror Mode Parity & Global Real Toggle**: Mirror Mode feeds Tab 1's exact post-expense monthly out-of-pocket cash-flow array into `simulateCashFlowPortfolio` (`±1 ₪` out-of-pocket parity). Global Nominal/Real toggle deflates future figures by `(1 + inflation)^years` consistently across all 3 tabs and exports.
 
+## Firebase Auth & Cloud Firestore Sync
+- **Safe Initialization (`src/lib/firebase.ts`)**: Reads only 6 Vite env vars (`VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`; template in `.env.example`). Missing env vars gracefully fall back to offline `localStorage` guest mode without crashing.
+- **Auth (`src/hooks/useAuth.ts`)**: Google Sign-In calls `signInWithPopup` directly inside click handler with automatic `signInWithRedirect` + `getRedirectResult` fallback for Safari/iOS/popup-blocked browsers.
+- **Firestore Data Paths (`src/lib/firestoreSync.ts`)**: Strictly per-user under `users/{uid}`:
+  - `users/{uid}/state/current`: live simulator state + `activeScenarioName` + `updatedAt: serverTimestamp()` (debounced `1200ms` auto-save).
+  - `users/{uid}/scenarios/{scenarioId}`: named scenario snapshots (`name`, `state`, `savedAt`, `createdAt`, `updatedAt`).
+- **Hydration & SSOT**: Cloud state is normalized via `mergeWithDefaults` into `useSimulatorStorage` → `useFinancialSimulation`, propagating immediately to all 3 tabs, disclaimers, charts, Excel, and PDF.
+
 ## Exports & Automated Audit Suite
 - **Excel Export**: `src/utils/exportExcel.ts` (4 RTL sheets via ExcelJS).
 - **PDF Export**: `src/utils/exportPdf.ts` + `src/components/PdfReportTemplate.tsx` (3 A4 pages).
-- **Automated Math & SSOT Tests**: `src/utils/__tests__/financialAudit.test.ts` (`npm test`).
+- **Automated Tests**: `src/utils/__tests__/financialAudit.test.ts` & `src/utils/__tests__/firebaseSync.test.ts` (`npm test`).

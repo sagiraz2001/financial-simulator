@@ -9,7 +9,7 @@ Personal Israeli financial decision simulator comparing a **Mechir LaMishtaken /
 ## Tech Stack & Deployment
 - **Stack**: React 19, TypeScript, Vite, Tailwind CSS v4, Recharts, Vitest, ExcelJS (RTL `.xlsx`), jsPDF + `html-to-image` (3-page A4 `.pdf`).
 - **Repository & Hosting**: `sagiraz2001/financial-simulator` (`main` branch) auto-deployed to Cloudflare Workers via `wrangler.jsonc` (`https://financial-simulator.razzsagi2001.workers.dev`).
-- **Persistence**: Browser `localStorage` only (`useSimulatorStorage.ts`); no backend or external database.
+- **Persistence**: Guest mode via browser `localStorage` (`useSimulatorStorage.ts`) + optional Google Sign-In (`firebase/auth`) & Cloud Firestore sync (`users/{uid}`).
 
 ## Core UX & Design Rules
 - **100% Hebrew RTL (`dir="rtl"`)**: Clean tabular numbers (`tabular-nums`), calm uncluttered fintech hierarchy.

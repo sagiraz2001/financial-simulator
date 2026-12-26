@@ -14,8 +14,13 @@ import {
   ChevronDown,
   Download,
   Calculator,
+  Cloud,
+  CloudOff,
+  LogOut,
 } from 'lucide-react';
 import { ActiveTab, SavedScenario } from '../types/simulator';
+import { AuthUser } from '../hooks/useAuth';
+import { CloudSyncStatus } from '../lib/firestoreSync';
 
 interface HeaderProps {
   activeTab: ActiveTab;
@@ -34,6 +39,43 @@ interface HeaderProps {
   onPrintPdf: () => void;
   isExportingExcel: boolean;
   isExportingPdf: boolean;
+  user: AuthUser | null;
+  authLoading: boolean;
+  isSigningIn: boolean;
+  isFirebaseConfigured: boolean;
+  syncStatus: CloudSyncStatus;
+  onSignInGoogle: () => void;
+  onSignOut: () => void;
+}
+
+const GoogleIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
+  <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+    <path
+      fill="#4285F4"
+      d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65Z"
+    />
+    <path
+      fill="#34A853"
+      d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.29v3.1A12 12 0 0 0 12 24Z"
+    />
+    <path
+      fill="#FBBC05"
+      d="M5.28 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.29a12 12 0 0 0 0 10.8l3.99-3.1Z"
+    />
+    <path
+      fill="#EA4335"
+      d="M12 4.75c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.6l3.99 3.1C6.23 6.86 8.88 4.75 12 4.75Z"
+    />
+  </svg>
+);
+
+function getUserInitials(user: AuthUser): string {
+  const source = (user.displayName || user.email || 'U').trim();
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -53,25 +95,54 @@ export const Header: React.FC<HeaderProps> = ({
   onPrintPdf,
   isExportingExcel,
   isExportingPdf,
+  user,
+  authLoading,
+  isSigningIn,
+  isFirebaseConfigured,
+  syncStatus,
+  onSignInGoogle,
+  onSignOut,
 }) => {
   const [scenarioMenuOpen, setScenarioMenuOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [newScenarioName, setNewScenarioName] = useState('');
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
 
   const scenarioRef = useRef<HTMLDivElement>(null);
   const exportRef = useRef<HTMLDivElement>(null);
+  const userRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [user?.photoURL]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (scenarioRef.current && !scenarioRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (scenarioRef.current && !scenarioRef.current.contains(target)) {
         setScenarioMenuOpen(false);
       }
-      if (exportRef.current && !exportRef.current.contains(e.target as Node)) {
+      if (exportRef.current && !exportRef.current.contains(target)) {
         setExportMenuOpen(false);
+      }
+      if (userRef.current && !userRef.current.contains(target)) {
+        setUserMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setScenarioMenuOpen(false);
+        setExportMenuOpen(false);
+        setUserMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   const handleSave = (e: React.FormEvent) => {
@@ -86,39 +157,73 @@ export const Header: React.FC<HeaderProps> = ({
       id: 'realEstate',
       label: 'נדל"ן ומשכנתא',
       shortLabel: 'נדל"ן',
-      icon: <Building2 className="w-4 h-4" />,
+      icon: <Building2 className="w-4 h-4 shrink-0" />,
     },
     {
       id: 'investment',
       label: 'שוק ההון',
       shortLabel: 'שוק ההון',
-      icon: <TrendingUp className="w-4 h-4" />,
+      icon: <TrendingUp className="w-4 h-4 shrink-0" />,
     },
     {
       id: 'comparison',
       label: 'השוואה ראש-בראש',
       shortLabel: 'השוואה',
-      icon: <Scale className="w-4 h-4" />,
+      icon: <Scale className="w-4 h-4 shrink-0" />,
     },
   ];
 
   const isExporting = isExportingExcel || isExportingPdf;
 
+  const syncMeta = (() => {
+    switch (syncStatus) {
+      case 'loading':
+        return {
+          label: 'טוען נתונים...',
+          dotClass: 'bg-amber-400 animate-pulse',
+          badgeClass: 'bg-amber-50 text-amber-700 border-amber-200/80',
+          icon: <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600 shrink-0" />,
+        };
+      case 'saving':
+        return {
+          label: 'שומר...',
+          dotClass: 'bg-amber-400 animate-pulse',
+          badgeClass: 'bg-amber-50 text-amber-700 border-amber-200/80',
+          icon: <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600 shrink-0" />,
+        };
+      case 'error':
+        return {
+          label: 'שגיאת סנכרון (שמור מקומית)',
+          dotClass: 'bg-rose-500',
+          badgeClass: 'bg-rose-50 text-rose-700 border-rose-200/80',
+          icon: <CloudOff className="w-3.5 h-3.5 text-rose-600 shrink-0" />,
+        };
+      case 'synced':
+      default:
+        return {
+          label: 'מסונכרן לענן',
+          dotClass: 'bg-emerald-500',
+          badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
+          icon: <Cloud className="w-3.5 h-3.5 text-emerald-600 shrink-0" />,
+        };
+    }
+  })();
+
   return (
     <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
-      <div className="max-w-[1360px] mx-auto px-4 sm:px-6">
-        <div className="h-16 flex items-center justify-between gap-2 sm:gap-3">
+      <div className="max-w-[1360px] mx-auto px-3 sm:px-5 lg:px-6">
+        <div className="relative h-16 flex items-center justify-between gap-2 lg:gap-3">
           {/* Right: Brand */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-              <Calculator className="w-4.5 h-4.5" />
+          <div className="flex items-center gap-2 min-w-0 shrink-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+              <Calculator className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight truncate">
+              <h1 className="text-xs sm:text-sm lg:text-base font-extrabold text-slate-900 tracking-tight whitespace-nowrap">
                 סימולטור פיננסי
               </h1>
-              <p className="text-[11px] text-slate-500 truncate hidden lg:block">
-                דירה בהנחה מול שוק ההון • {activeScenarioName}
+              <p className="text-[11px] text-slate-500 truncate max-w-[190px] hidden 2xl:block">
+                {activeScenarioName}
               </p>
             </div>
           </div>
@@ -126,7 +231,7 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Center: Clean Segmented Pill Tabs (Desktop) */}
           <nav
             aria-label="ניווט ראשי"
-            className="hidden md:flex items-center gap-1 p-1 bg-slate-100/90 rounded-full border border-slate-200/60"
+            className="hidden md:flex items-center gap-0.5 lg:gap-1 p-1 bg-slate-100/90 rounded-full border border-slate-200/60 shrink-0"
           >
             {tabs.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -135,7 +240,7 @@ export const Header: React.FC<HeaderProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => onTabChange(tab.id)}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full transition-all whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 text-xs font-semibold rounded-full transition-all whitespace-nowrap ${
                     isActive
                       ? 'bg-white text-indigo-700 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -148,18 +253,18 @@ export const Header: React.FC<HeaderProps> = ({
             })}
           </nav>
 
-          {/* Left: Global Nominal/Real Toggle (Desktop) + 2 Tidy Dropdowns */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Left: Global Nominal/Real Toggle + Scenarios + Export + Google Auth */}
+          <div className="flex items-center gap-1.5 shrink-0">
             {/* Global Nominal / Real Purchasing Power Toggle (Desktop) */}
             <div
-              className="hidden xl:inline-flex items-center p-0.5 bg-slate-100 rounded-xl border border-slate-200/70"
+              className="hidden xl:inline-flex items-center p-0.5 bg-slate-100 rounded-xl border border-slate-200/70 shrink-0"
               role="group"
               aria-label="מצב תצוגת ערכים"
             >
               <button
                 type="button"
                 onClick={() => onToggleRealValues(false)}
-                className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg transition-all whitespace-nowrap ${
+                className={`px-2 py-1.5 text-[11px] font-semibold rounded-lg transition-all whitespace-nowrap ${
                   !showRealValues ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
                 }`}
               >
@@ -168,35 +273,46 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => onToggleRealValues(true)}
-                className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg transition-all whitespace-nowrap ${
+                className={`px-2 py-1.5 text-[11px] font-semibold rounded-lg transition-all whitespace-nowrap ${
                   showRealValues ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
                 }`}
               >
-                כוח קנייה 2026
+                ריאלי 2026
               </button>
             </div>
 
             {/* Dropdown 1: Scenarios */}
-            <div className="relative" ref={scenarioRef}>
+            <div className="sm:relative shrink-0" ref={scenarioRef}>
               <button
                 type="button"
+                aria-expanded={scenarioMenuOpen}
+                aria-haspopup="menu"
                 onClick={() => {
                   setScenarioMenuOpen((o) => !o);
                   setExportMenuOpen(false);
+                  setUserMenuOpen(false);
                 }}
-                className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors"
+                className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors whitespace-nowrap"
               >
-                <FolderOpen className="w-3.5 h-3.5 text-slate-500" />
-                <span>תרחישים</span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                <FolderOpen className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span className="hidden sm:inline">תרחישים</span>
+                <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
               </button>
 
               {scenarioMenuOpen && (
-                <div className="absolute left-0 mt-2 w-76 sm:w-80 bg-white rounded-2xl border border-slate-200 shadow-xl p-3.5 z-50 space-y-3">
+                <div className="absolute left-0 right-0 top-full mt-1 sm:top-auto sm:right-auto sm:left-0 sm:mt-2 sm:w-80 bg-white rounded-2xl border border-slate-200 shadow-xl p-3.5 z-50 space-y-3">
                   <form onSubmit={handleSave} className="space-y-2">
-                    <label className="text-xs font-bold text-slate-700 block">
-                      שמירת תרחיש נוכחי
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-slate-700 block">
+                        שמירת תרחיש נוכחי
+                      </label>
+                      {user && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
+                          <Cloud className="w-3 h-3" />
+                          <span>ענן</span>
+                        </span>
+                      )}
+                    </div>
                     <div className="flex gap-1.5">
                       <input
                         type="text"
@@ -208,7 +324,7 @@ export const Header: React.FC<HeaderProps> = ({
                       <button
                         type="submit"
                         disabled={!newScenarioName.trim()}
-                        className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 rounded-xl transition-colors"
+                        className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 rounded-xl transition-colors whitespace-nowrap"
                       >
                         <BookmarkPlus className="w-3.5 h-3.5" />
                         שמור
@@ -278,27 +394,30 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
 
             {/* Dropdown 2: Export Report */}
-            <div className="relative" ref={exportRef}>
+            <div className="relative shrink-0" ref={exportRef}>
               <button
                 type="button"
                 disabled={isExporting}
+                aria-expanded={exportMenuOpen}
+                aria-haspopup="menu"
                 onClick={() => {
                   setExportMenuOpen((o) => !o);
                   setScenarioMenuOpen(false);
+                  setUserMenuOpen(false);
                 }}
-                className="inline-flex items-center gap-1 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors disabled:opacity-60"
+                className="inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors disabled:opacity-60 whitespace-nowrap"
               >
                 {isExporting ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                 ) : (
-                  <Download className="w-3.5 h-3.5" />
+                  <Download className="w-3.5 h-3.5 shrink-0" />
                 )}
                 <span>ייצוא דוח</span>
-                <ChevronDown className="w-3.5 h-3.5 text-indigo-200" />
+                <ChevronDown className="w-3 h-3 text-indigo-200 shrink-0" />
               </button>
 
               {exportMenuOpen && (
-                <div className="absolute left-0 mt-2 w-64 bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 z-50 space-y-0.5">
+                <div className="absolute left-0 mt-2 w-64 max-w-[calc(100vw-24px)] bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 z-50 space-y-0.5">
                   <button
                     type="button"
                     onClick={() => {
@@ -344,6 +463,133 @@ export const Header: React.FC<HeaderProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Auth Control: Google Sign-In / Signed-In Avatar + Sync Dropdown */}
+            <div className="relative shrink-0" ref={userRef}>
+              {user ? (
+                <>
+                  <button
+                    type="button"
+                    aria-label="תפריט חשבון וסנכרון"
+                    aria-expanded={userMenuOpen}
+                    aria-haspopup="menu"
+                    onClick={() => {
+                      setUserMenuOpen((o) => !o);
+                      setScenarioMenuOpen(false);
+                      setExportMenuOpen(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-full transition-colors whitespace-nowrap"
+                  >
+                    <span className="relative inline-flex shrink-0">
+                      {user.photoURL && !avatarLoadError ? (
+                        <img
+                          src={user.photoURL}
+                          alt={user.displayName || 'משתמש'}
+                          referrerPolicy="no-referrer"
+                          onError={() => setAvatarLoadError(true)}
+                          className="w-7 h-7 rounded-full object-cover border border-slate-200"
+                        />
+                      ) : (
+                        <span className="w-7 h-7 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200/80 flex items-center justify-center text-[11px] font-bold">
+                          {getUserInitials(user)}
+                        </span>
+                      )}
+                      <span
+                        title={syncMeta.label}
+                        className={`absolute -bottom-0.5 -left-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white ${syncMeta.dotClass}`}
+                      />
+                    </span>
+                    <span className="hidden 2xl:inline text-[11px] font-semibold text-slate-700 max-w-[90px] truncate">
+                      {syncStatus === 'saving' || syncStatus === 'loading'
+                        ? 'שומר...'
+                        : 'מסונכרן'}
+                    </span>
+                    <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+                  </button>
+
+                  {userMenuOpen && (
+                    <div
+                      role="menu"
+                      className="absolute left-0 mt-2 w-64 max-w-[calc(100vw-24px)] bg-white rounded-2xl border border-slate-200 shadow-xl p-3 z-50 space-y-2.5"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {user.photoURL && !avatarLoadError ? (
+                          <img
+                            src={user.photoURL}
+                            alt={user.displayName || 'משתמש'}
+                            referrerPolicy="no-referrer"
+                            onError={() => setAvatarLoadError(true)}
+                            className="w-9 h-9 rounded-full object-cover border border-slate-200 shrink-0"
+                          />
+                        ) : (
+                          <span className="w-9 h-9 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200/80 flex items-center justify-center text-xs font-bold shrink-0">
+                            {getUserInitials(user)}
+                          </span>
+                        )}
+                        <div className="min-w-0 text-right flex-1">
+                          <div className="text-xs font-bold text-slate-900 truncate">
+                            {user.displayName || 'משתמש Google'}
+                          </div>
+                          {user.email && (
+                            <div
+                              dir="ltr"
+                              className="text-[11px] text-slate-500 truncate text-right"
+                            >
+                              {user.email}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div
+                        className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-[11px] font-semibold ${syncMeta.badgeClass}`}
+                      >
+                        {syncMeta.icon}
+                        <span>{syncMeta.label}</span>
+                      </div>
+
+                      <div className="border-t border-slate-100 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUserMenuOpen(false);
+                            onSignOut();
+                          }}
+                          className="w-full flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-slate-600 hover:text-rose-700 hover:bg-rose-50/70 rounded-xl transition-colors"
+                        >
+                          <LogOut className="w-3.5 h-3.5" />
+                          <span>התנתק</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!isFirebaseConfigured || authLoading || isSigningIn}
+                  onClick={onSignInGoogle}
+                  title={
+                    !isFirebaseConfigured
+                      ? 'סנכרון ענן מושבת (הגדרות Firebase לא הוזנו בסביבה זו)'
+                      : 'התחבר עם Google לסנכרון תרחישים בין מכשירים'
+                  }
+                  className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap ${
+                    !isFirebaseConfigured
+                      ? 'text-slate-400 bg-slate-50 border-slate-200/80 opacity-65 cursor-not-allowed'
+                      : 'text-slate-700 bg-white hover:bg-slate-50 border-slate-200 shadow-2xs disabled:opacity-60'
+                  }`}
+                >
+                  {isSigningIn ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600 shrink-0" />
+                  ) : (
+                    <GoogleIcon className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="hidden sm:inline">התחבר עם Google</span>
+                  <span className="sm:hidden">התחבר</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -357,7 +603,7 @@ export const Header: React.FC<HeaderProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => onTabChange(tab.id)}
-                  className={`flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold rounded-lg transition-all ${
+                  className={`flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold rounded-lg transition-all whitespace-nowrap ${
                     isActive ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600'
                   }`}
                 >
@@ -372,7 +618,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={() => onToggleRealValues(false)}
-              className={`px-3 py-1.5 text-[11px] font-semibold rounded-lg transition-all ${
+              className={`px-3 py-1.5 text-[11px] font-semibold rounded-lg transition-all whitespace-nowrap ${
                 !showRealValues ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
               }`}
             >
@@ -381,11 +627,11 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={() => onToggleRealValues(true)}
-              className={`px-3 py-1.5 text-[11px] font-semibold rounded-lg transition-all ${
+              className={`px-3 py-1.5 text-[11px] font-semibold rounded-lg transition-all whitespace-nowrap ${
                 showRealValues ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
               }`}
             >
-              כוח קנייה של היום (ריאלי)
+              כוח קנייה 2026 (ריאלי)
             </button>
           </div>
         </div>

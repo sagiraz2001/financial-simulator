@@ -1,6 +1,7 @@
-import React, { useRef, useState } from 'react';
-import { CheckCircle2, AlertCircle } from 'lucide-react';
+import React, { useCallback, useRef, useState } from 'react';
+import { CheckCircle2, AlertCircle, CloudUpload, X } from 'lucide-react';
 import { ActiveTab } from './types/simulator';
+import { useAuth } from './hooks/useAuth';
 import { useFinancialSimulation } from './hooks/useFinancialSimulation';
 import { exportSimulationToExcel } from './utils/exportExcel';
 import { exportReportToPdf } from './utils/exportPdf';
@@ -18,6 +19,44 @@ interface ToastState {
 }
 
 export const App: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<ActiveTab>('realEstate');
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [toast, setToast] = useState<ToastState | null>(null);
+
+  const pdfTemplateRef = useRef<HTMLDivElement>(null);
+  const chartsSectionRef = useRef<HTMLDivElement>(null);
+
+  const showToast = useCallback((type: 'success' | 'error', message: string) => {
+    setToast({ type, message });
+    window.setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev));
+    }, 3500);
+  }, []);
+
+  const handleAuthError = useCallback(
+    (message: string) => {
+      showToast('error', message);
+    },
+    [showToast]
+  );
+
+  const handleSignedOut = useCallback(() => {
+    showToast('success', 'התנתקת מהחשבון — עובר למצב אורח מקומי');
+  }, [showToast]);
+
+  const {
+    user,
+    authLoading,
+    isSigningIn,
+    isFirebaseConfigured,
+    signInWithGoogle,
+    signOut,
+  } = useAuth({
+    onError: handleAuthError,
+    onSignedOut: handleSignedOut,
+  });
+
   const {
     state,
     realEstateResult: reSummary,
@@ -27,6 +66,10 @@ export const App: React.FC = () => {
     investmentInputsSynced,
     scenarios,
     activeScenarioName,
+    syncStatus,
+    pendingLocalMigration,
+    migrateLocalToCloud,
+    dismissLocalMigration,
     updateRealEstate,
     updateInvestment,
     setComparisonMode,
@@ -35,22 +78,10 @@ export const App: React.FC = () => {
     loadScenario,
     deleteScenario,
     resetToDefaults,
-  } = useFinancialSimulation();
-
-  const [activeTab, setActiveTab] = useState<ActiveTab>('realEstate');
-  const [isExportingExcel, setIsExportingExcel] = useState(false);
-  const [isExportingPdf, setIsExportingPdf] = useState(false);
-  const [toast, setToast] = useState<ToastState | null>(null);
-
-  const pdfTemplateRef = useRef<HTMLDivElement>(null);
-  const chartsSectionRef = useRef<HTMLDivElement>(null);
-
-  const showToast = (type: 'success' | 'error', message: string) => {
-    setToast({ type, message });
-    window.setTimeout(() => {
-      setToast((prev) => (prev?.message === message ? null : prev));
-    }, 3500);
-  };
+  } = useFinancialSimulation({
+    user,
+    onNotify: showToast,
+  });
 
   const handleExportExcel = async () => {
     setIsExportingExcel(true);
@@ -130,7 +161,10 @@ export const App: React.FC = () => {
         activeScenarioName={activeScenarioName}
         onSaveScenario={(name) => {
           saveScenario(name);
-          showToast('success', `התרחיש "${name}" נשמר בהצלחה`);
+          showToast(
+            'success',
+            user ? `התרחיש "${name}" נשמר בחשבון שלך` : `התרחיש "${name}" נשמר בהצלחה`
+          );
         }}
         onLoadScenario={(id) => {
           loadScenario(id);
@@ -149,9 +183,48 @@ export const App: React.FC = () => {
         onPrintPdf={() => window.print()}
         isExportingExcel={isExportingExcel}
         isExportingPdf={isExportingPdf}
+        user={user}
+        authLoading={authLoading}
+        isSigningIn={isSigningIn}
+        isFirebaseConfigured={isFirebaseConfigured}
+        syncStatus={syncStatus}
+        onSignInGoogle={signInWithGoogle}
+        onSignOut={signOut}
       />
 
       <main className="no-print flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-6 pb-24 lg:pb-8">
+        {user && pendingLocalMigration && (
+          <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-indigo-50/90 border border-indigo-200/80 text-xs text-indigo-950">
+            <div className="flex items-start sm:items-center gap-2.5">
+              <CloudUpload className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5 sm:mt-0" />
+              <span>
+                <strong>נמצאו נתונים שמורים במכשיר זה</strong>
+                {pendingLocalMigration.localScenariosCount > 0
+                  ? ` (כולל ${pendingLocalMigration.localScenariosCount} תרחישים שמורים)`
+                  : ''}
+                . האם לשמור אותם בחשבון ה-Google שלך לסנכרון בין מכשירים?
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+              <button
+                type="button"
+                onClick={migrateLocalToCloud}
+                className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold transition-colors whitespace-nowrap"
+              >
+                שמור לענן
+              </button>
+              <button
+                type="button"
+                onClick={dismissLocalMigration}
+                aria-label="התעלם מהעלאת נתונים מקומיים"
+                className="p-1.5 rounded-lg text-indigo-700 hover:bg-indigo-100 transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {activeTab === 'realEstate' && (
           <RealEstateTab
             inputs={state.realEstate}
@@ -193,7 +266,9 @@ export const App: React.FC = () => {
       </main>
 
       <footer className="no-print border-t border-slate-200/80 bg-white py-4 px-4 sm:px-6 text-center text-xs text-slate-500 mb-14 lg:mb-0">
-        סימולטור החלטות פיננסיות | הנתונים נשמרים מקומית בדפדפן בלבד ואינם מהווים ייעוץ פיננסי.
+        {user
+          ? 'סימולטור החלטות פיננסיות | הנתונים מסונכרנים לחשבון ה-Google שלך ואינם מהווים ייעוץ פיננסי.'
+          : 'סימולטור החלטות פיננסיות | הנתונים נשמרים מקומית בדפדפן בלבד ואינם מהווים ייעוץ פיננסי.'}
       </footer>
 
       {mobileBarProps && (
@@ -211,7 +286,11 @@ export const App: React.FC = () => {
       />
 
       {toast && (
-        <div className="no-print fixed bottom-18 lg:bottom-5 left-4 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-semibold bg-white border-slate-200 text-slate-800">
+        <div
+          role="status"
+          aria-live="polite"
+          className="no-print fixed bottom-18 lg:bottom-5 left-4 z-50 max-w-[calc(100vw-32px)] flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-semibold bg-white border-slate-200 text-slate-800"
+        >
           {toast.type === 'success' ? (
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           ) : (
