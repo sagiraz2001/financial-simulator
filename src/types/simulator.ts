@@ -33,7 +33,27 @@ export type RiskProfileId =
   | 'custom';
 export type ComparisonMode = 'mirror' | 'custom';
 export type ActiveTab = 'realEstate' | 'investment' | 'comparison';
+export type ComparisonChartMode = 'realized' | 'paper';
+export type ComparisonDetailView = 'table' | 'matrix';
+export type RealEstateChartView = 'cashflow' | 'breakdown' | 'tranches' | 'holdVsSell';
+export type InvestmentChartView = 'growth' | 'risk' | 'table';
 export type LegalSaleRuleTriggered = 'lottery7' | 'key5' | 'manual';
+
+export interface ViewState {
+  activeTab: ActiveTab;
+  comparisonChartMode: ComparisonChartMode;
+  comparisonDetailView: ComparisonDetailView;
+  realEstateChartView: RealEstateChartView;
+  investmentChartView: InvestmentChartView;
+}
+
+export const DEFAULT_VIEW_STATE: ViewState = {
+  activeTab: 'realEstate',
+  comparisonChartMode: 'realized',
+  comparisonDetailView: 'table',
+  realEstateChartView: 'cashflow',
+  investmentChartView: 'growth',
+};
 
 export interface GlobalSimulationSettings {
   showRealValues: boolean;
@@ -235,6 +255,7 @@ export interface SavedScenario {
   name: string;
   savedAt: string;
   state: SimulatorState;
+  comparisonChartMode?: ComparisonChartMode;
 }
 
 export interface RealEstateMonthRow {

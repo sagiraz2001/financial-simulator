@@ -21,6 +21,8 @@ import {
   ArrowLeftRight,
 } from 'lucide-react';
 import {
+  ComparisonChartMode,
+  ComparisonDetailView,
   ComparisonMode,
   ComparisonSummary,
   InvestmentSummary,
@@ -40,10 +42,14 @@ interface ComparisonTabProps {
   annualInflation: number;
   investmentHorizonYears: number;
   onSyncInvestmentHorizon: (years: number) => void;
+  chartProfitMode?: ComparisonChartMode;
+  onChartProfitModeChange?: (mode: ComparisonChartMode) => void;
+  detailView?: ComparisonDetailView;
+  onDetailViewChange?: (view: ComparisonDetailView) => void;
 }
 
-type DetailView = 'table' | 'matrix';
-type ChartProfitMode = 'realized' | 'paper';
+type DetailView = ComparisonDetailView;
+type ChartProfitMode = ComparisonChartMode;
 
 function computeDynamicYAxis(values: number[]): {
   domain: [number, number];
@@ -85,9 +91,23 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
   annualInflation,
   investmentHorizonYears,
   onSyncInvestmentHorizon,
+  chartProfitMode: controlledChartMode,
+  onChartProfitModeChange,
+  detailView: controlledDetailView,
+  onDetailViewChange,
 }) => {
-  const [detailView, setDetailView] = useState<DetailView>('table');
-  const [chartProfitMode, setChartProfitMode] = useState<ChartProfitMode>('realized');
+  const [localDetailView, setLocalDetailView] = useState<DetailView>('table');
+  const [localChartProfitMode, setLocalChartProfitMode] = useState<ChartProfitMode>('realized');
+  const detailView = controlledDetailView ?? localDetailView;
+  const setDetailView = (v: DetailView) => {
+    setLocalDetailView(v);
+    onDetailViewChange?.(v);
+  };
+  const chartProfitMode = controlledChartMode ?? localChartProfitMode;
+  const setChartProfitMode = (m: ChartProfitMode) => {
+    setLocalChartProfitMode(m);
+    onChartProfitModeChange?.(m);
+  };
   const [showModeExplainer, setShowModeExplainer] = useState(false);
   const [inspectedMonth, setInspectedMonth] = useState<number | null>(null);
   const isMobile = useIsMobileViewport();
@@ -707,9 +727,9 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
               <YAxis
                 domain={yAxisConfig.domain}
                 ticks={yAxisConfig.ticks}
-                tick={{ fontSize: 11, fill: '#64748B' }}
+                tick={{ fontSize: isMobile ? 10 : 11, fill: '#64748B' }}
                 tickFormatter={(v) => formatCompactILS(v)}
-                width={isMobile ? 50 : 60}
+                width={isMobile ? 56 : 60}
                 axisLine={false}
                 tickLine={false}
               />

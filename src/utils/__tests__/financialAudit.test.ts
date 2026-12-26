@@ -1192,7 +1192,125 @@ describe('4-Agent Financial Math, Tax & SSOT Audit Suite', () => {
         }
       }
     });
+
+    it('verifies all 8 Tab 3 chart states, parameter-play isolation, and stress scenarios A-E', () => {
+      // 1. All 8 states: (Realized/Paper) x (Mirror/Custom) x (Nominal/Real 2026)
+      for (const compMode of ['mirror', 'custom'] as const) {
+        for (const showReal of [false, true]) {
+          const gs: GlobalSimulationSettings = {
+            showRealValues: showReal,
+            annualInflation: DEFAULT_INVESTMENT_INPUTS.annualInflation,
+          };
+          const invIn = { ...DEFAULT_INVESTMENT_INPUTS, showRealValues: showReal };
+          const rRes = calculateRealEstate(DEFAULT_REAL_ESTATE_INPUTS, gs);
+          const iRes = calculateCapitalMarket(invIn, gs);
+          const cRes = calculateComparison(rRes, iRes, DEFAULT_REAL_ESTATE_INPUTS, invIn, compMode, gs);
+
+          const lastPt = cRes.timeline[cRes.timeline.length - 1];
+          const reEnd = showReal ? lastPt.realizedRealEstatePnlReal : lastPt.realizedRealEstatePnl;
+          const paperEnd = showReal ? lastPt.realEstateNetProfitReal : lastPt.realEstateNetProfit;
+          const expectedRe = Math.round(showReal ? rRes.netProfitReal : rRes.netProfit);
+          expect(Math.abs(reEnd - expectedRe)).toBeLessThanOrEqual(1);
+          expect(Math.abs(paperEnd - expectedRe)).toBeLessThanOrEqual(1);
+
+          if (compMode === 'custom') {
+            const expectedCm = Math.round(showReal ? iRes.netProfitReal : iRes.netProfitNominal);
+            const cmAtExit = cRes.timeline[invIn.horizonYears * 12 - 1];
+            const cmVal = showReal ? cmAtExit.capitalMarketNetProfitReal : cmAtExit.capitalMarketNetProfit;
+            expect(cmVal).toBe(expectedCm);
+          } else {
+            const expectedCm = Math.round(showReal ? cRes.capitalMarketNetProfitReal : cRes.capitalMarketNetProfit);
+            const cmVal = showReal ? lastPt.capitalMarketNetProfitReal : lastPt.capitalMarketNetProfit;
+            expect(cmVal).toBe(expectedCm);
+          }
+        }
+      }
+
+      // 2. Strict Non-Leakage Isolation: Apartment Specs, Household Expenses, & Step-Ups in Mirror Mode
+      const baseGs: GlobalSimulationSettings = { showRealValues: false, annualInflation: 2.5 };
+      const baseRe = calculateRealEstate(DEFAULT_REAL_ESTATE_INPUTS, baseGs);
+      const baseInv = calculateCapitalMarket(DEFAULT_INVESTMENT_INPUTS, baseGs);
+      const baseComp = calculateComparison(baseRe, baseInv, DEFAULT_REAL_ESTATE_INPUTS, DEFAULT_INVESTMENT_INPUTS, 'mirror', baseGs);
+
+      const mutatedSpecsRe = {
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        apartmentRooms: 6,
+        apartmentBuiltSqm: 160,
+        apartmentBalconySqm: 40,
+        apartmentParkingSpots: 2,
+        apartmentHasStorage: false,
+        netIncome: 50_000,
+        expenses: { ...DEFAULT_REAL_ESTATE_INPUTS.expenses, currentRent: 10_000 },
+      };
+      const isoRe = calculateRealEstate(mutatedSpecsRe, baseGs);
+      expect(isoRe.netProfit).toBe(baseRe.netProfit);
+      const isoComp = calculateComparison(isoRe, baseInv, mutatedSpecsRe, DEFAULT_INVESTMENT_INPUTS, 'mirror', baseGs);
+      expect(isoComp.realEstateNetProfit).toBe(baseComp.realEstateNetProfit);
+      expect(isoComp.capitalMarketNetProfit).toBe(baseComp.capitalMarketNetProfit);
+
+      // Tab 2 step-ups must not leak into Mirror Mode or Real Estate
+      const withStepUp = {
+        ...DEFAULT_INVESTMENT_INPUTS,
+        depositStepUps: [{ id: 's1', timingType: 'year' as const, timingValue: 2, mode: 'add' as const, amount: 3_000 }],
+      };
+      const stepInv = calculateCapitalMarket(withStepUp, baseGs);
+      expect(stepInv.netProfitNominal).toBeGreaterThan(baseInv.netProfitNominal);
+      const stepMirror = calculateComparison(baseRe, stepInv, DEFAULT_REAL_ESTATE_INPUTS, withStepUp, 'mirror', baseGs);
+      expect(stepMirror.capitalMarketNetProfit).toBe(baseComp.capitalMarketNetProfit);
+
+      // 3. Combined Stress Scenarios A-E (zero NaN/Infinity & ±1 ILS SSOT parity)
+      const stressConfigs = [
+        // A: Conservative Stress
+        {
+          re: { ...DEFAULT_REAL_ESTATE_INPUTS, annualInterestRate: 5.8, annualAppreciation: 0.5, gapFundingMode: 'loan' as const, handoverSoftnessEnabled: true },
+          inv: DEFAULT_INVESTMENT_INPUTS,
+          mode: 'mirror' as const,
+          real: false,
+        },
+        // B: Loss-making RE edge case
+        {
+          re: { ...DEFAULT_REAL_ESTATE_INPUTS, salePriceMode: 'manual' as const, manualSalePrice: 1_550_000 },
+          inv: DEFAULT_INVESTMENT_INPUTS,
+          mode: 'mirror' as const,
+          real: false,
+        },
+        // C: 15-year hold, No Grace, 7,000 ILS rent
+        {
+          re: { ...DEFAULT_REAL_ESTATE_INPUTS, graceMode: 'none' as const, rentalMonths: 154, expectedRent: 7_000 },
+          inv: { ...DEFAULT_INVESTMENT_INPUTS, riskProfile: 'generalEquity' as const, expectedAnnualReturn: 8.5 },
+          mode: 'mirror' as const,
+          real: false,
+        },
+        // D: Custom Mode with step-ups & 0% Hishtalmut
+        {
+          re: DEFAULT_REAL_ESTATE_INPUTS,
+          inv: { ...withStepUp, initialLumpSum: 250_000, monthlyContribution: 3_000, taxTrack: 'exempt' as const },
+          mode: 'custom' as const,
+          real: false,
+        },
+        // E: High Inflation 4.5% in Real 2026 Mode
+        {
+          re: DEFAULT_REAL_ESTATE_INPUTS,
+          inv: { ...DEFAULT_INVESTMENT_INPUTS, annualInflation: 4.5, showRealValues: true },
+          mode: 'mirror' as const,
+          real: true,
+        },
+      ];
+
+      for (const sc of stressConfigs) {
+        const gs: GlobalSimulationSettings = { showRealValues: sc.real, annualInflation: sc.inv.annualInflation };
+        const r = calculateRealEstate(sc.re, gs);
+        const i = calculateCapitalMarket(sc.inv, gs);
+        const c = calculateComparison(r, i, sc.re, sc.inv, sc.mode, gs);
+        const salePt = c.timeline[c.saleMonth - 1];
+        const actualRe = sc.real ? salePt.realizedRealEstatePnlReal : salePt.realizedRealEstatePnl;
+        const expectedRe = Math.round(sc.real ? r.netProfitReal : r.netProfit);
+        expect(Number.isFinite(actualRe)).toBe(true);
+        expect(Math.abs(actualRe - expectedRe)).toBeLessThanOrEqual(1);
+      }
+    });
   });
 });
+
 
 

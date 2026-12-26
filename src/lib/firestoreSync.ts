@@ -9,9 +9,11 @@ import {
   setDoc,
 } from 'firebase/firestore';
 import {
+  ComparisonChartMode,
   DEFAULT_SIMULATOR_STATE,
   SavedScenario,
   SimulatorState,
+  ViewState,
 } from '../types/simulator';
 
 export type CloudSyncStatus = 'local' | 'loading' | 'saving' | 'synced' | 'error';
@@ -19,7 +21,10 @@ export type CloudSyncStatus = 'local' | 'loading' | 'saving' | 'synced' | 'error
 export interface CloudStateResult {
   exists: boolean;
   state?: SimulatorState;
-  activeScenarioName?: string;
+  activeScenarioId?: string | null;
+  activeScenarioName?: string | null;
+  viewState?: Partial<ViewState>;
+  clientUpdatedAt?: number;
 }
 
 /**
@@ -116,11 +121,16 @@ export function mergeLocalAndCloudScenarios(
 
   for (const s of cloudScenarios) {
     const safeId = sanitizeScenarioId(s.id);
+    const chartMode =
+      s.comparisonChartMode === 'realized' || s.comparisonChartMode === 'paper'
+        ? s.comparisonChartMode
+        : undefined;
     const normalized: SavedScenario = {
       id: safeId,
       name: s.name.trim(),
       savedAt: sanitizeIsoTimestamp(s.savedAt),
       state: normalize(s.state),
+      ...(chartMode ? { comparisonChartMode: chartMode } : {}),
     };
     cloudById.set(safeId, normalized);
     cloudFingerprints.add(`${normalized.name}::${normalized.savedAt}`);
@@ -133,11 +143,16 @@ export function mergeLocalAndCloudScenarios(
     const safeSavedAt = sanitizeIsoTimestamp(s.savedAt);
     const fp = `${s.name.trim()}::${safeSavedAt}`;
     if (!cloudById.has(safeId) && !cloudFingerprints.has(fp)) {
+      const chartMode =
+        s.comparisonChartMode === 'realized' || s.comparisonChartMode === 'paper'
+          ? s.comparisonChartMode
+          : undefined;
       const normalized: SavedScenario = {
         id: safeId,
         name: s.name.trim(),
         savedAt: safeSavedAt,
         state: normalize(s.state),
+        ...(chartMode ? { comparisonChartMode: chartMode } : {}),
       };
       cloudById.set(safeId, normalized);
       localOnlyToUpload.push(normalized);
@@ -166,16 +181,39 @@ export async function loadCloudState(
   }
   const data = snap.data() as {
     state?: Partial<SimulatorState>;
-    activeScenarioName?: string;
+    activeScenarioId?: string | null;
+    activeScenarioName?: string | null;
+    viewState?: Partial<ViewState>;
+    clientUpdatedAt?: number;
   };
+  const rawId =
+    typeof data.activeScenarioId === 'string' && data.activeScenarioId.trim()
+      ? sanitizeScenarioId(data.activeScenarioId)
+      : null;
+  const rawName =
+    typeof data.activeScenarioName === 'string' &&
+    data.activeScenarioName.trim() &&
+    !(data.activeScenarioName.trim() === 'תרחיש ברירת מחדל' && rawId === null)
+      ? data.activeScenarioName.trim()
+      : null;
+
   return {
     exists: true,
     state: normalize(data.state ?? null),
-    activeScenarioName:
-      typeof data.activeScenarioName === 'string' && data.activeScenarioName.trim()
-        ? data.activeScenarioName.trim()
-        : 'תרחיש ברירת מחדל',
+    activeScenarioId: rawName ? rawId : null,
+    activeScenarioName: rawName,
+    viewState: data.viewState && typeof data.viewState === 'object' ? data.viewState : undefined,
+    clientUpdatedAt:
+      typeof data.clientUpdatedAt === 'number' && Number.isFinite(data.clientUpdatedAt)
+        ? data.clientUpdatedAt
+        : 0,
   };
+}
+
+export interface SaveCloudStateOptions {
+  activeScenarioId?: string | null;
+  viewState?: ViewState;
+  clientUpdatedAt?: number;
 }
 
 /**
@@ -186,17 +224,32 @@ export async function saveCloudState(
   firestore: Firestore,
   uid: string,
   state: SimulatorState,
-  activeScenarioName: string
+  activeScenarioName: string | null,
+  options?: SaveCloudStateOptions
 ): Promise<void> {
   const ref = doc(firestore, 'users', uid, 'state', 'current');
   const cleanState = sanitizeForFirestore(state);
   const safeName =
     typeof activeScenarioName === 'string' && activeScenarioName.trim()
       ? activeScenarioName.trim()
-      : 'תרחיש ברירת מחדל';
-  await setDoc(ref, {
+      : null;
+  const safeId =
+    safeName && typeof options?.activeScenarioId === 'string' && options.activeScenarioId.trim()
+      ? sanitizeScenarioId(options.activeScenarioId)
+      : null;
+
+  const payload = sanitizeForFirestore({
     state: cleanState,
+    activeScenarioId: safeId,
     activeScenarioName: safeName,
+    ...(options?.viewState ? { viewState: options.viewState } : {}),
+    ...(typeof options?.clientUpdatedAt === 'number' && Number.isFinite(options.clientUpdatedAt)
+      ? { clientUpdatedAt: options.clientUpdatedAt }
+      : {}),
+  });
+
+  await setDoc(ref, {
+    ...payload,
     updatedAt: serverTimestamp(),
   });
 }
@@ -218,6 +271,7 @@ export async function loadCloudScenarios(
       name?: string;
       savedAt?: string;
       state?: Partial<SimulatorState>;
+      comparisonChartMode?: ComparisonChartMode;
     };
     if (typeof data.name === 'string' && data.name.trim() && data.state) {
       loaded.push({
@@ -225,6 +279,9 @@ export async function loadCloudScenarios(
         name: data.name.trim(),
         savedAt: sanitizeIsoTimestamp(data.savedAt),
         state: normalize(data.state),
+        ...(data.comparisonChartMode === 'realized' || data.comparisonChartMode === 'paper'
+          ? { comparisonChartMode: data.comparisonChartMode }
+          : {}),
       });
     }
   });
@@ -247,6 +304,10 @@ export async function saveCloudScenario(
   const cleanState = sanitizeForFirestore(scenario.state);
   const safeSavedAt = sanitizeIsoTimestamp(scenario.savedAt);
   const safeName = scenario.name.trim();
+  const chartModeField =
+    scenario.comparisonChartMode === 'realized' || scenario.comparisonChartMode === 'paper'
+      ? { comparisonChartMode: scenario.comparisonChartMode }
+      : {};
 
   if (isUpdate) {
     await setDoc(
@@ -255,15 +316,25 @@ export async function saveCloudScenario(
         name: safeName,
         savedAt: safeSavedAt,
         state: cleanState,
+        ...chartModeField,
         updatedAt: serverTimestamp(),
       },
-      { mergeFields: ['name', 'savedAt', 'state', 'updatedAt'] }
+      {
+        mergeFields: [
+          'name',
+          'savedAt',
+          'state',
+          ...(scenario.comparisonChartMode ? ['comparisonChartMode'] : []),
+          'updatedAt',
+        ],
+      }
     );
   } else {
     await setDoc(ref, {
       name: safeName,
       savedAt: safeSavedAt,
       state: cleanState,
+      ...chartModeField,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

@@ -17,6 +17,8 @@ import {
   Cloud,
   CloudOff,
   LogOut,
+  Check,
+  RefreshCw,
 } from 'lucide-react';
 import { ActiveTab, SavedScenario } from '../types/simulator';
 import { AuthUser } from '../hooks/useAuth';
@@ -29,8 +31,11 @@ interface HeaderProps {
   onToggleRealValues: (real: boolean) => void;
   annualInflation: number;
   scenarios: SavedScenario[];
-  activeScenarioName: string;
+  activeScenarioId: string | null;
+  activeScenarioName: string | null;
+  isActiveScenarioDirty: boolean;
   onSaveScenario: (name: string) => void;
+  onUpdateActiveScenario: () => void;
   onLoadScenario: (id: string) => void;
   onDeleteScenario: (id: string) => void;
   onReset: () => void;
@@ -87,8 +92,11 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleRealValues,
   annualInflation,
   scenarios,
+  activeScenarioId,
   activeScenarioName,
+  isActiveScenarioDirty,
   onSaveScenario,
+  onUpdateActiveScenario,
   onLoadScenario,
   onDeleteScenario,
   onReset,
@@ -114,6 +122,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [avatarLoadError, setAvatarLoadError] = useState(false);
 
   const scenarioRef = useRef<HTMLDivElement>(null);
+  const mobileScenarioStripRef = useRef<HTMLButtonElement>(null);
   const exportRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
 
@@ -124,7 +133,10 @@ export const Header: React.FC<HeaderProps> = ({
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (scenarioRef.current && !scenarioRef.current.contains(target)) {
+      const inScenario =
+        (scenarioRef.current && scenarioRef.current.contains(target)) ||
+        (mobileScenarioStripRef.current && mobileScenarioStripRef.current.contains(target));
+      if (!inScenario) {
         setScenarioMenuOpen(false);
       }
       if (exportRef.current && !exportRef.current.contains(target)) {
@@ -216,19 +228,16 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
       <div className="max-w-[1360px] mx-auto px-3 sm:px-5 lg:px-6">
-        <div className="relative h-16 flex items-center justify-between gap-2 lg:gap-3">
+        <div className="relative h-16 flex items-center justify-between gap-1.5 min-[390px]:gap-2 lg:gap-3">
           {/* Right: Brand */}
-          <div className="flex items-center gap-2 min-w-0 shrink-0">
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+          <div className="flex items-center gap-1.5 min-[390px]:gap-2 min-w-0 shrink-0">
+            <div className="w-7 h-7 min-[390px]:w-8 min-[390px]:h-8 sm:w-9 sm:h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
               <Calculator className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-xs sm:text-sm lg:text-base font-extrabold text-slate-900 tracking-tight whitespace-nowrap">
+              <h1 className="text-[11px] min-[390px]:text-xs sm:text-sm lg:text-base font-extrabold text-slate-900 tracking-tight whitespace-nowrap">
                 סימולטור פיננסי
               </h1>
-              <p className="text-[11px] text-slate-500 truncate max-w-[190px] hidden 2xl:block">
-                {activeScenarioName}
-              </p>
             </div>
           </div>
 
@@ -257,8 +266,8 @@ export const Header: React.FC<HeaderProps> = ({
             })}
           </nav>
 
-          {/* Left: Global Nominal/Real Toggle + Scenarios + Export + Google Auth */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          {/* Left: Global Nominal/Real Toggle + Active Scenario Pill + Scenarios + Export + Google Auth */}
+          <div className="flex items-center gap-1 min-[390px]:gap-1.5 shrink-0">
             {/* Global Nominal / Real Purchasing Power Toggle (Desktop) */}
             <div
               className="hidden xl:inline-flex items-center p-1 bg-slate-100/90 rounded-xl border border-slate-200/70 shrink-0"
@@ -289,8 +298,37 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
 
-            {/* Dropdown 1: Scenarios */}
-            <div className="sm:relative shrink-0" ref={scenarioRef}>
+            {/* Dropdown 1: Active Scenario Pill + Scenarios Menu */}
+            <div className="sm:relative flex items-center gap-1.5 shrink-0" ref={scenarioRef}>
+              {/* Desktop Active Scenario Status Pill */}
+              <button
+                type="button"
+                onClick={() => {
+                  setScenarioMenuOpen((o) => !o);
+                  setExportMenuOpen(false);
+                  setUserMenuOpen(false);
+                }}
+                title={
+                  activeScenarioName
+                    ? `תרחיש פעיל: ${activeScenarioName}${isActiveScenarioDirty ? ' (שונה)' : ''}`
+                    : 'ללא תרחיש טעון — לחץ לטעינה או שמירה'
+                }
+                className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all whitespace-nowrap ${
+                  activeScenarioName
+                    ? 'bg-indigo-50/80 text-indigo-800 border-indigo-200/80 hover:bg-indigo-100/70'
+                    : 'bg-slate-50 text-slate-500 border-slate-200/80 hover:bg-slate-100/80 hover:text-slate-700'
+                }`}
+              >
+                <span className="truncate max-w-[130px] lg:max-w-[165px]">
+                  {activeScenarioName ? `תרחיש פעיל: ${activeScenarioName}` : 'ללא תרחיש טעון'}
+                </span>
+                {activeScenarioName && isActiveScenarioDirty && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
+                    (שונה)
+                  </span>
+                )}
+              </button>
+
               <button
                 type="button"
                 aria-expanded={scenarioMenuOpen}
@@ -300,7 +338,7 @@ export const Header: React.FC<HeaderProps> = ({
                   setExportMenuOpen(false);
                   setUserMenuOpen(false);
                 }}
-                className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 hover:border-slate-300 border border-slate-200 rounded-xl cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-1.5 min-[390px]:px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 hover:border-slate-300 border border-slate-200 rounded-xl cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all whitespace-nowrap"
               >
                 <FolderOpen className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                 <span className="hidden sm:inline">תרחישים</span>
@@ -312,11 +350,11 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
 
               {scenarioMenuOpen && (
-                <div className="animate-dropdown-in absolute left-0 right-0 top-full mt-1 sm:top-auto sm:right-auto sm:left-0 sm:mt-2 sm:w-80 bg-white rounded-2xl border border-slate-200 shadow-xl p-3.5 z-50 space-y-3">
+                <div className="animate-dropdown-in absolute left-0 right-0 top-full mt-1 sm:top-full sm:right-auto sm:left-0 sm:mt-2 sm:w-84 bg-white rounded-2xl border border-slate-200 shadow-xl p-3.5 z-50 space-y-3">
                   <form onSubmit={handleSave} className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <label className="text-xs font-bold text-slate-700 block">
-                        שמירת תרחיש נוכחי
+                        שמור תרחיש חדש
                       </label>
                       {user && (
                         <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
@@ -331,12 +369,12 @@ export const Header: React.FC<HeaderProps> = ({
                         placeholder='למשל: "מערבא שמרני"'
                         value={newScenarioName}
                         onChange={(e) => setNewScenarioName(e.target.value)}
-                        className="flex-1 text-xs px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
+                        className="flex-1 text-base sm:text-xs px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
                       />
                       <button
                         type="submit"
                         disabled={!newScenarioName.trim()}
-                        className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 rounded-xl transition-colors whitespace-nowrap"
+                        className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 rounded-xl cursor-pointer transition-colors whitespace-nowrap"
                       >
                         <BookmarkPlus className="w-3.5 h-3.5" />
                         שמור
@@ -344,46 +382,80 @@ export const Header: React.FC<HeaderProps> = ({
                     </div>
                   </form>
 
+                  {activeScenarioId && isActiveScenarioDirty && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateActiveScenario();
+                      }}
+                      className="w-full flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 rounded-xl cursor-pointer transition-colors"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>עדכן תרחיש פעיל (&quot;{activeScenarioName}&quot;)</span>
+                    </button>
+                  )}
+
                   <div className="border-t border-slate-100 pt-2.5">
                     <div className="text-[11px] font-bold text-slate-500 mb-1.5">
-                      תרחישים שמורים ({scenarios.length})
+                      טעינת תרחיש קיים ({scenarios.length})
                     </div>
                     {scenarios.length === 0 ? (
-                      <p className="text-xs text-slate-400 py-2 text-center">
-                        עדיין לא נשמרו תרחישים
+                      <p className="text-xs text-slate-400 py-2.5 text-center leading-relaxed">
+                        עדיין אין תרחישים שמורים — שמור את המצב הנוכחי כדי לטעון אותו בהמשך
                       </p>
                     ) : (
-                      <div className="max-h-48 overflow-y-auto space-y-1">
-                        {scenarios.map((s) => (
-                          <div
-                            key={s.id}
-                            className="flex items-center justify-between gap-2 p-2 rounded-xl hover:bg-slate-50 transition-colors"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onLoadScenario(s.id);
-                                setScenarioMenuOpen(false);
-                              }}
-                              className="text-right flex-1 min-w-0"
+                      <div className="max-h-52 overflow-y-auto space-y-1.5">
+                        {scenarios.map((s) => {
+                          const isCurrent = s.id === activeScenarioId;
+                          return (
+                            <div
+                              key={s.id}
+                              className={`flex items-center justify-between gap-2 p-2 rounded-xl border transition-colors ${
+                                isCurrent
+                                  ? 'bg-indigo-50/70 border-indigo-200/80'
+                                  : 'border-transparent hover:bg-slate-50'
+                              }`}
                             >
-                              <div className="text-xs font-semibold text-slate-800 truncate">
-                                {s.name}
+                              <div className="text-right flex-1 min-w-0">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-xs font-semibold text-slate-800 truncate">
+                                    {s.name}
+                                  </span>
+                                  {isCurrent && (
+                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-bold shrink-0">
+                                      <Check className="w-2.5 h-2.5" />
+                                      פעיל
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-slate-400">
+                                  {new Date(s.savedAt).toLocaleDateString('he-IL')}
+                                </div>
                               </div>
-                              <div className="text-[10px] text-slate-400">
-                                {new Date(s.savedAt).toLocaleDateString('he-IL')}
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onLoadScenario(s.id);
+                                    setScenarioMenuOpen(false);
+                                  }}
+                                  className="px-2.5 py-1.5 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg cursor-pointer transition-colors"
+                                >
+                                  טען
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteScenario(s.id)}
+                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
+                                  title="מחק תרחיש"
+                                  aria-label={`מחק תרחיש ${s.name}`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
                               </div>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteScenario(s.id)}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                              title="מחק תרחיש"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ))}
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -417,7 +489,7 @@ export const Header: React.FC<HeaderProps> = ({
                   setScenarioMenuOpen(false);
                   setUserMenuOpen(false);
                 }}
-                className="inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all disabled:opacity-60 whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-1.5 min-[390px]:px-2 sm:px-3 py-1.5 sm:py-2 text-[11px] min-[390px]:text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all disabled:opacity-60 whitespace-nowrap"
               >
                 {isExporting ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -618,7 +690,7 @@ export const Header: React.FC<HeaderProps> = ({
                       ? 'סנכרון ענן מושבת (הגדרות Firebase לא הוזנו בסביבה זו)'
                       : 'התחבר עם Google לסנכרון תרחישים בין מכשירים'
                   }
-                  className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1 min-[390px]:gap-1.5 px-1.5 min-[390px]:px-2 sm:px-2.5 py-1.5 sm:py-2 text-[11px] min-[390px]:text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap ${
                     !isFirebaseConfigured
                       ? 'text-slate-400 bg-slate-50 border-slate-200/80 opacity-65 cursor-not-allowed'
                       : 'text-slate-700 bg-white hover:bg-slate-50 border-slate-200 shadow-2xs disabled:opacity-60'
@@ -678,6 +750,44 @@ export const Header: React.FC<HeaderProps> = ({
               כוח קנייה 2026 (ריאלי)
             </button>
           </div>
+        </div>
+
+        {/* Mobile Active Scenario Status Strip (< 768px) */}
+        <div className="md:hidden pb-2">
+          <button
+            ref={mobileScenarioStripRef}
+            type="button"
+            onClick={() => {
+              setScenarioMenuOpen((o) => !o);
+              setExportMenuOpen(false);
+              setUserMenuOpen(false);
+            }}
+            className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer active:scale-[0.99] transition-all ${
+              activeScenarioName
+                ? 'bg-indigo-50/80 text-indigo-900 border-indigo-200/80'
+                : 'bg-slate-50 text-slate-600 border-slate-200/80'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <FolderOpen className="w-3.5 h-3.5 shrink-0 text-indigo-600" />
+              <span className="truncate">
+                {activeScenarioName ? `תרחיש פעיל: ${activeScenarioName}` : 'ללא תרחיש טעון'}
+              </span>
+              {activeScenarioName && isActiveScenarioDirty && (
+                <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
+                  (שונה)
+                </span>
+              )}
+            </div>
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 shrink-0">
+              <span>החלף / טען</span>
+              <ChevronDown
+                className={`w-3 h-3 transition-transform duration-150 ${
+                  scenarioMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </span>
+          </button>
         </div>
 
         {/* Subtle Active Real Purchasing Power Indicator */}

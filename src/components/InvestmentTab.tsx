@@ -14,6 +14,7 @@ import {
 import { Landmark, HelpCircle, Info, Plus, Trash2, Sparkles, AlertTriangle, RotateCcw } from 'lucide-react';
 import {
   DepositStepUpRule,
+  InvestmentChartView,
   InvestmentInputs,
   InvestmentSummary,
   RISK_PROFILES,
@@ -39,9 +40,11 @@ interface InvestmentTabProps {
   showRealValues: boolean;
   onChange: (updated: InvestmentInputs) => void;
   chartsSectionRef?: React.RefObject<HTMLDivElement | null>;
+  chartView?: InvestmentChartView;
+  onChartViewChange?: (view: InvestmentChartView) => void;
 }
 
-type InvChartView = 'growth' | 'risk' | 'table';
+type InvChartView = InvestmentChartView;
 
 export const InvestmentTab: React.FC<InvestmentTabProps> = ({
   inputs,
@@ -49,8 +52,15 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
   showRealValues,
   onChange,
   chartsSectionRef,
+  chartView: controlledChartView,
+  onChartViewChange,
 }) => {
-  const [chartView, setChartView] = useState<InvChartView>('growth');
+  const [localChartView, setLocalChartView] = useState<InvChartView>('growth');
+  const chartView = controlledChartView ?? localChartView;
+  const setChartView = (v: InvChartView) => {
+    setLocalChartView(v);
+    onChartViewChange?.(v);
+  };
   const [hoveredTrackId, setHoveredTrackId] = useState<RiskProfileId | null>(null);
   const [inspectedYear, setInspectedYear] = useState<string | null>(null);
   const isMobile = useIsMobileViewport();

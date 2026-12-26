@@ -48,14 +48,16 @@ import {
   saveCloudScenario,
   saveCloudState,
 } from '../../lib/firestoreSync';
-import { mergeWithDefaults } from '../../hooks/useSimulatorStorage';
+import { mergeWithDefaults, normalizeViewState } from '../../hooks/useSimulatorStorage';
 import {
   DEFAULT_CONTRACT_MILESTONES,
   DEFAULT_GLOBAL_SETTINGS,
   DEFAULT_REAL_ESTATE_EXPENSE_FIELDS,
   DEFAULT_SIMULATOR_STATE,
+  DEFAULT_VIEW_STATE,
   SavedScenario,
   SimulatorState,
+  ViewState,
 } from '../../types/simulator';
 import {
   DEFAULT_RE_MARKET_BENCHMARKS_2026,
@@ -695,4 +697,97 @@ describe('Firebase Safe Initialization, Migration, Sanitization & SSOT Hydration
     expect(h.investment.taxTrack).toBe('real25');
     expect(h.investment.customTaxRateEnabled).toBe(false);
   });
+
+  it('validates ViewState against strict allow-lists and falls back safely on corruption', () => {
+    const validView: ViewState = {
+      activeTab: 'comparison',
+      comparisonChartMode: 'paper',
+      comparisonDetailView: 'matrix',
+      realEstateChartView: 'holdVsSell',
+      investmentChartView: 'risk',
+    };
+    expect(normalizeViewState(validView)).toEqual(validView);
+
+    const corrupted = normalizeViewState({
+      activeTab: 'unknownTab',
+      comparisonChartMode: 123,
+      comparisonDetailView: null,
+      realEstateChartView: 'bad',
+      investmentChartView: 'invalid',
+    });
+    expect(corrupted).toEqual(DEFAULT_VIEW_STATE);
+    expect(normalizeViewState(null)).toEqual(DEFAULT_VIEW_STATE);
+    expect(normalizeViewState(['not-an-object'])).toEqual(DEFAULT_VIEW_STATE);
+  });
+
+  it('round-trips viewState, nullable activeScenarioId/Name, clientUpdatedAt, and comparisonChartMode without undefined', async () => {
+    const fakeDb = {} as Firestore;
+    const uid = 'uid_view_roundtrip';
+    mockSetDoc.mockResolvedValue(undefined);
+
+    const viewToSave: ViewState = {
+      activeTab: 'comparison',
+      comparisonChartMode: 'paper',
+      comparisonDetailView: 'matrix',
+      realEstateChartView: 'tranches',
+      investmentChartView: 'table',
+    };
+
+    await saveCloudState(fakeDb, uid, DEFAULT_SIMULATOR_STATE, 'תרחיש 1', {
+      activeScenarioId: 'scn_1',
+      viewState: viewToSave,
+      clientUpdatedAt: 1798000001234,
+    });
+
+    const [, savedPayload] = mockSetDoc.mock.calls[0];
+    assertNoUndefinedOrNonFinite(savedPayload);
+    expect(savedPayload.activeScenarioId).toBe('scn_1');
+    expect(savedPayload.activeScenarioName).toBe('תרחיש 1');
+    expect(savedPayload.viewState).toEqual(viewToSave);
+    expect(savedPayload.clientUpdatedAt).toBe(1798000001234);
+
+    mockGetDoc.mockResolvedValueOnce({
+      exists: () => true,
+      data: () => savedPayload,
+    });
+
+    const hydrated = await loadCloudState(fakeDb, uid, mergeWithDefaults);
+    expect(hydrated.exists).toBe(true);
+    expect(hydrated.activeScenarioId).toBe('scn_1');
+    expect(hydrated.activeScenarioName).toBe('תרחיש 1');
+    expect(hydrated.viewState).toEqual(viewToSave);
+    expect(hydrated.clientUpdatedAt).toBe(1798000001234);
+
+    // Null active scenario (fresh/reset) strips legacy default name and stores null cleanly
+    mockGetDoc.mockResolvedValueOnce({
+      exists: () => true,
+      data: () => ({
+        state: DEFAULT_SIMULATOR_STATE,
+        activeScenarioId: null,
+        activeScenarioName: 'תרחיש ברירת מחדל',
+      }),
+    });
+    const legacyDefaultHydrated = await loadCloudState(fakeDb, uid, mergeWithDefaults);
+    expect(legacyDefaultHydrated.activeScenarioId).toBeNull();
+    expect(legacyDefaultHydrated.activeScenarioName).toBeNull();
+
+    // mergeLocalAndCloudScenarios preserves comparisonChartMode
+    const { merged, localOnlyToUpload } = mergeLocalAndCloudScenarios(
+      [
+        {
+          id: 'scn_local',
+          name: 'מקומי על הנייר',
+          savedAt: '2026-12-26T10:00:00.000Z',
+          state: DEFAULT_SIMULATOR_STATE,
+          comparisonChartMode: 'paper',
+        },
+      ],
+      [],
+      mergeWithDefaults
+    );
+    expect(merged).toHaveLength(1);
+    expect(localOnlyToUpload).toHaveLength(1);
+    expect(merged[0].comparisonChartMode).toBe('paper');
+  });
 });
+

@@ -1,19 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActiveTab,
   BuyerLawyerMode,
+  ComparisonChartMode,
+  ComparisonDetailView,
   ComparisonMode,
   ContractMilestone,
   DEFAULT_CONTRACT_MILESTONES,
   DEFAULT_INVESTMENT_INPUTS,
   DEFAULT_REAL_ESTATE_INPUTS,
   DEFAULT_SIMULATOR_STATE,
+  DEFAULT_VIEW_STATE,
   DepositStepMode,
   DepositStepTimingType,
   DepositStepUpRule,
   GapFundingMode,
   GraceMode,
   HoldHorizonYears,
+  InvestmentChartView,
   InvestmentInputs,
+  RealEstateChartView,
   RealEstateInputs,
   RISK_PROFILES,
   RiskProfileId,
@@ -22,6 +28,7 @@ import {
   ScheduleMode,
   SimulatorState,
   TaxTrack,
+  ViewState,
 } from '../types/simulator';
 import { db, mapFirestoreError } from '../lib/firebase';
 import {
@@ -42,8 +49,16 @@ export const GUEST_STATE_STORAGE_KEY = 'dira_simulator_state_v2';
 export const LEGACY_STATE_STORAGE_KEY = 'dira_simulator_state_v1';
 export const GUEST_SCENARIOS_STORAGE_KEY = 'dira_simulator_scenarios_v1';
 export const GUEST_ACTIVE_SCENARIO_KEY = 'dira_simulator_active_scenario_v1';
-const DEFAULT_SCENARIO_NAME = 'תרחיש ברירת מחדל';
+export const GUEST_VIEW_STATE_STORAGE_KEY = 'dira_simulator_view_v1';
+export const GUEST_CLIENT_UPDATED_AT_KEY = 'dira_simulator_updated_at_v1';
+export const LAST_SESSION_UID_KEY = 'dira_simulator_last_uid_v1';
+const LEGACY_DEFAULT_SCENARIO_NAME = 'תרחיש ברירת מחדל';
 const AUTOSAVE_DEBOUNCE_MS = 1200;
+
+export interface ActiveScenarioMeta {
+  id: string | null;
+  name: string | null;
+}
 
 function uidStateKey(uid: string): string {
   return `dira_simulator_state_uid_${uid}`;
@@ -53,6 +68,12 @@ function uidScenariosKey(uid: string): string {
 }
 function uidActiveScenarioKey(uid: string): string {
   return `dira_simulator_active_scenario_uid_${uid}`;
+}
+function uidViewStateKey(uid: string): string {
+  return `dira_simulator_view_uid_${uid}`;
+}
+function uidClientUpdatedAtKey(uid: string): string {
+  return `dira_simulator_updated_at_uid_${uid}`;
 }
 
 const VALID_RISK_IDS = new Set<string>(RISK_PROFILES.map((p) => p.id));
@@ -66,6 +87,16 @@ const VALID_COMP_MODES = new Set<ComparisonMode>(['mirror', 'custom']);
 const VALID_HOLD_HORIZONS = new Set<number>([10, 15, 20, 30]);
 const VALID_STEP_TIMING = new Set<DepositStepTimingType>(['year', 'month']);
 const VALID_STEP_MODE = new Set<DepositStepMode>(['add', 'set']);
+const VALID_ACTIVE_TABS = new Set<ActiveTab>(['realEstate', 'investment', 'comparison']);
+const VALID_COMP_CHART_MODES = new Set<ComparisonChartMode>(['realized', 'paper']);
+const VALID_COMP_DETAIL_VIEWS = new Set<ComparisonDetailView>(['table', 'matrix']);
+const VALID_RE_CHART_VIEWS = new Set<RealEstateChartView>([
+  'cashflow',
+  'breakdown',
+  'tranches',
+  'holdVsSell',
+]);
+const VALID_INV_CHART_VIEWS = new Set<InvestmentChartView>(['growth', 'risk', 'table']);
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -345,16 +376,82 @@ export function mergeWithDefaults(parsed: Partial<SimulatorState> | null | unkno
   };
 }
 
-function readGuestState(): SimulatorState {
+export function normalizeViewState(raw: unknown): ViewState {
+  const obj = isPlainObject(raw) ? raw : {};
+  return {
+    activeTab: enumVal(obj.activeTab, VALID_ACTIVE_TABS, DEFAULT_VIEW_STATE.activeTab),
+    comparisonChartMode: enumVal(
+      obj.comparisonChartMode,
+      VALID_COMP_CHART_MODES,
+      DEFAULT_VIEW_STATE.comparisonChartMode
+    ),
+    comparisonDetailView: enumVal(
+      obj.comparisonDetailView,
+      VALID_COMP_DETAIL_VIEWS,
+      DEFAULT_VIEW_STATE.comparisonDetailView
+    ),
+    realEstateChartView: enumVal(
+      obj.realEstateChartView,
+      VALID_RE_CHART_VIEWS,
+      DEFAULT_VIEW_STATE.realEstateChartView
+    ),
+    investmentChartView: enumVal(
+      obj.investmentChartView,
+      VALID_INV_CHART_VIEWS,
+      DEFAULT_VIEW_STATE.investmentChartView
+    ),
+  };
+}
+
+function readStateFromKey(key: string, fallbackLegacyKey?: string): SimulatorState {
   try {
-    const rawV2 = localStorage.getItem(GUEST_STATE_STORAGE_KEY);
-    if (rawV2) return mergeWithDefaults(JSON.parse(rawV2));
-    const rawLegacy = localStorage.getItem(LEGACY_STATE_STORAGE_KEY);
-    if (rawLegacy) return mergeWithDefaults(JSON.parse(rawLegacy));
+    const raw = localStorage.getItem(key);
+    if (raw) return mergeWithDefaults(JSON.parse(raw));
+    if (fallbackLegacyKey) {
+      const rawLegacy = localStorage.getItem(fallbackLegacyKey);
+      if (rawLegacy) return mergeWithDefaults(JSON.parse(rawLegacy));
+    }
   } catch {
     // ignore storage errors
   }
   return mergeWithDefaults(null);
+}
+
+function readGuestState(): SimulatorState {
+  return readStateFromKey(GUEST_STATE_STORAGE_KEY, LEGACY_STATE_STORAGE_KEY);
+}
+
+function readViewStateFromKey(key: string): ViewState {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) return normalizeViewState(JSON.parse(raw));
+  } catch {
+    // ignore
+  }
+  return { ...DEFAULT_VIEW_STATE };
+}
+
+function readClientUpdatedAt(key: string): number {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const num = Number(raw);
+      if (Number.isFinite(num) && num > 0) return num;
+    }
+  } catch {
+    // ignore
+  }
+  return 0;
+}
+
+function readLastSessionUid(): string | null {
+  try {
+    const raw = localStorage.getItem(LAST_SESSION_UID_KEY);
+    if (raw && raw.trim()) return raw.trim();
+  } catch {
+    // ignore
+  }
+  return null;
 }
 
 function readScenariosFromKey(key: string): SavedScenario[] {
@@ -366,11 +463,16 @@ function readScenariosFromKey(key: string): SavedScenario[] {
     const valid: SavedScenario[] = [];
     for (const item of parsed) {
       if (!isPlainObject(item) || typeof item.name !== 'string' || !item.name.trim()) continue;
+      const chartMode =
+        item.comparisonChartMode === 'realized' || item.comparisonChartMode === 'paper'
+          ? item.comparisonChartMode
+          : undefined;
       valid.push({
         id: sanitizeScenarioId(typeof item.id === 'string' ? item.id : ''),
         name: item.name.trim(),
         savedAt: sanitizeIsoTimestamp(item.savedAt),
         state: mergeWithDefaults(item.state),
+        ...(chartMode ? { comparisonChartMode: chartMode } : {}),
       });
     }
     return valid.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
@@ -379,18 +481,41 @@ function readScenariosFromKey(key: string): SavedScenario[] {
   }
 }
 
-function readActiveScenarioName(key: string): string {
+function readActiveScenario(key: string): ActiveScenarioMeta {
   try {
     const raw = localStorage.getItem(key);
-    if (raw && raw.trim()) return raw.trim();
+    if (!raw || !raw.trim()) return { id: null, name: null };
+    if (raw.trim().startsWith('{')) {
+      const parsed = JSON.parse(raw) as { id?: unknown; name?: unknown };
+      const name =
+        typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : null;
+      const id =
+        name && typeof parsed.id === 'string' && parsed.id.trim()
+          ? sanitizeScenarioId(parsed.id)
+          : null;
+      return name ? { id, name } : { id: null, name: null };
+    }
+    const legacyName = raw.trim();
+    if (legacyName === LEGACY_DEFAULT_SCENARIO_NAME) {
+      return { id: null, name: null };
+    }
+    return { id: null, name: legacyName };
   } catch {
-    // ignore
+    return { id: null, name: null };
   }
-  return DEFAULT_SCENARIO_NAME;
 }
 
-function makeFingerprint(state: SimulatorState, activeScenarioName: string): string {
-  return JSON.stringify({ state: mergeWithDefaults(state), activeScenarioName });
+function makeFingerprint(
+  state: SimulatorState,
+  activeScenario: ActiveScenarioMeta,
+  viewState: ViewState
+): string {
+  return JSON.stringify({
+    state: mergeWithDefaults(state),
+    activeScenarioId: activeScenario.id,
+    activeScenarioName: activeScenario.name,
+    viewState: normalizeViewState(viewState),
+  });
 }
 
 export interface PendingLocalMigration {
@@ -400,19 +525,36 @@ export interface PendingLocalMigration {
 
 export interface UseSimulatorStorageOptions {
   user?: AuthUser | null;
+  authLoading?: boolean;
   onNotify?: (type: 'success' | 'error', message: string) => void;
 }
 
 export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
   const user = options?.user ?? null;
+  const authLoading = options?.authLoading ?? false;
   const onNotify = options?.onNotify;
 
-  const [state, setState] = useState<SimulatorState>(() => readGuestState());
-  const [scenarios, setScenarios] = useState<SavedScenario[]>(() =>
-    readScenariosFromKey(GUEST_SCENARIOS_STORAGE_KEY)
+  const initialBootUid = useMemo(() => user?.uid ?? readLastSessionUid(), []);
+
+  const [state, setStateInternal] = useState<SimulatorState>(() =>
+    initialBootUid
+      ? readStateFromKey(uidStateKey(initialBootUid), GUEST_STATE_STORAGE_KEY)
+      : readGuestState()
   );
-  const [activeScenarioName, setActiveScenarioName] = useState<string>(() =>
-    readActiveScenarioName(GUEST_ACTIVE_SCENARIO_KEY)
+  const [viewState, setViewStateInternal] = useState<ViewState>(() =>
+    initialBootUid
+      ? readViewStateFromKey(uidViewStateKey(initialBootUid))
+      : readViewStateFromKey(GUEST_VIEW_STATE_STORAGE_KEY)
+  );
+  const [scenarios, setScenarios] = useState<SavedScenario[]>(() =>
+    initialBootUid
+      ? readScenariosFromKey(uidScenariosKey(initialBootUid))
+      : readScenariosFromKey(GUEST_SCENARIOS_STORAGE_KEY)
+  );
+  const [activeScenario, setActiveScenario] = useState<ActiveScenarioMeta>(() =>
+    initialBootUid
+      ? readActiveScenario(uidActiveScenarioKey(initialBootUid))
+      : readActiveScenario(GUEST_ACTIVE_SCENARIO_KEY)
   );
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('local');
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -422,12 +564,19 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
 
   const stateRef = useRef(state);
   stateRef.current = state;
+  const viewStateRef = useRef(viewState);
+  viewStateRef.current = viewState;
   const scenariosRef = useRef(scenarios);
   scenariosRef.current = scenarios;
-  const activeScenarioNameRef = useRef(activeScenarioName);
-  activeScenarioNameRef.current = activeScenarioName;
+  const activeScenarioRef = useRef(activeScenario);
+  activeScenarioRef.current = activeScenario;
   const userRef = useRef(user);
   userRef.current = user;
+  const clientUpdatedAtRef = useRef<number>(
+    initialBootUid
+      ? readClientUpdatedAt(uidClientUpdatedAtKey(initialBootUid))
+      : readClientUpdatedAt(GUEST_CLIENT_UPDATED_AT_KEY)
+  );
 
   const prevUidRef = useRef<string | null>(null);
   const hydratedUidRef = useRef<string | null>(null);
@@ -438,11 +587,87 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
   pendingMigrationRef.current = pendingLocalMigration;
   const guestMigrationSnapshotRef = useRef<{
     state: SimulatorState;
-    activeScenarioName: string;
+    viewState: ViewState;
+    activeScenario: ActiveScenarioMeta;
     scenarios: SavedScenario[];
   } | null>(null);
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
+
+  const bumpClientUpdatedAt = useCallback((uidOverride?: string | null) => {
+    const nextTs = Math.max(Date.now(), clientUpdatedAtRef.current + 1);
+    clientUpdatedAtRef.current = nextTs;
+    try {
+      const targetUid = uidOverride !== undefined ? uidOverride : userRef.current?.uid ?? null;
+      const tsKey = targetUid ? uidClientUpdatedAtKey(targetUid) : GUEST_CLIENT_UPDATED_AT_KEY;
+      localStorage.setItem(tsKey, String(nextTs));
+    } catch {
+      // ignore quota errors
+    }
+    return nextTs;
+  }, []);
+
+  const persistStateSync = useCallback((nextState: SimulatorState, uidOverride?: string | null) => {
+    try {
+      const targetUid = uidOverride !== undefined ? uidOverride : userRef.current?.uid ?? null;
+      const key = targetUid ? uidStateKey(targetUid) : GUEST_STATE_STORAGE_KEY;
+      localStorage.setItem(key, JSON.stringify(nextState));
+    } catch {
+      // ignore quota errors
+    }
+  }, []);
+
+  const persistViewStateSync = useCallback((nextView: ViewState, uidOverride?: string | null) => {
+    try {
+      const targetUid = uidOverride !== undefined ? uidOverride : userRef.current?.uid ?? null;
+      const key = targetUid ? uidViewStateKey(targetUid) : GUEST_VIEW_STATE_STORAGE_KEY;
+      localStorage.setItem(key, JSON.stringify(nextView));
+    } catch {
+      // ignore quota errors
+    }
+  }, []);
+
+  const persistActiveScenarioSync = useCallback(
+    (meta: ActiveScenarioMeta, uidOverride?: string | null) => {
+      try {
+        const targetUid = uidOverride !== undefined ? uidOverride : userRef.current?.uid ?? null;
+        const key = targetUid ? uidActiveScenarioKey(targetUid) : GUEST_ACTIVE_SCENARIO_KEY;
+        localStorage.setItem(key, JSON.stringify(meta));
+      } catch {
+        // ignore quota errors
+      }
+    },
+    []
+  );
+
+  // Synchronous localStorage-backed state setter so even a refresh 50ms later never loses edits
+  const setState = useCallback(
+    (updater: SimulatorState | ((prev: SimulatorState) => SimulatorState)) => {
+      setStateInternal((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        stateRef.current = next;
+        persistStateSync(next);
+        bumpClientUpdatedAt();
+        return next;
+      });
+    },
+    [persistStateSync, bumpClientUpdatedAt]
+  );
+
+  const updateViewState = useCallback(
+    (updater: Partial<ViewState> | ((prev: ViewState) => ViewState)) => {
+      setViewStateInternal((prev) => {
+        const nextRaw =
+          typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
+        const next = normalizeViewState(nextRaw);
+        viewStateRef.current = next;
+        persistViewStateSync(next);
+        bumpClientUpdatedAt();
+        return next;
+      });
+    },
+    [persistViewStateSync, bumpClientUpdatedAt]
+  );
 
   const finalizeWriteStatus = useCallback((uid: string) => {
     if (
@@ -455,15 +680,14 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
     }
   }, []);
 
-  // Persist strictly to guest keys when logged out, or UID-scoped cache keys when signed in
+  // Backup persistence effects
   useEffect(() => {
-    try {
-      const key = user ? uidStateKey(user.uid) : GUEST_STATE_STORAGE_KEY;
-      localStorage.setItem(key, JSON.stringify(state));
-    } catch {
-      // ignore quota errors
-    }
-  }, [state, user?.uid]);
+    persistStateSync(state, user?.uid ?? null);
+  }, [state, user?.uid, persistStateSync]);
+
+  useEffect(() => {
+    persistViewStateSync(viewState, user?.uid ?? null);
+  }, [viewState, user?.uid, persistViewStateSync]);
 
   useEffect(() => {
     try {
@@ -475,22 +699,21 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
   }, [scenarios, user?.uid]);
 
   useEffect(() => {
-    try {
-      const key = user ? uidActiveScenarioKey(user.uid) : GUEST_ACTIVE_SCENARIO_KEY;
-      localStorage.setItem(key, activeScenarioName);
-    } catch {
-      // ignore
-    }
-  }, [activeScenarioName, user?.uid]);
+    persistActiveScenarioSync(activeScenario, user?.uid ?? null);
+  }, [activeScenario, user?.uid, persistActiveScenarioSync]);
 
-  // Immediate flush helper for pagehide / visibilitychange / sign-out
+  // Immediate flush helper for pagehide / visibilitychange / sign-out / reset
   const flushPendingCloudSave = useCallback(async () => {
     const activeUser = userRef.current;
     if (!activeUser || !db) return;
     if (hydratedUidRef.current !== activeUser.uid) return;
     if (pendingMigrationRef.current) return;
 
-    const currentFp = makeFingerprint(stateRef.current, activeScenarioNameRef.current);
+    const currentFp = makeFingerprint(
+      stateRef.current,
+      activeScenarioRef.current,
+      viewStateRef.current
+    );
     const hasPendingTimer = debounceTimerRef.current !== null;
     if (!hasPendingTimer && currentFp === lastSyncedFingerprintRef.current) return;
 
@@ -501,14 +724,20 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
 
     const uid = activeUser.uid;
     const stateToWrite = mergeWithDefaults(stateRef.current);
-    const nameToWrite = activeScenarioNameRef.current;
-    const fpToWrite = makeFingerprint(stateToWrite, nameToWrite);
+    const activeMetaToWrite = activeScenarioRef.current;
+    const viewToWrite = normalizeViewState(viewStateRef.current);
+    const tsToWrite = clientUpdatedAtRef.current || bumpClientUpdatedAt(uid);
+    const fpToWrite = makeFingerprint(stateToWrite, activeMetaToWrite, viewToWrite);
 
     let succeeded = false;
     inFlightWritesRef.current += 1;
     setSyncStatus('saving');
     try {
-      await saveCloudState(db, uid, stateToWrite, nameToWrite);
+      await saveCloudState(db, uid, stateToWrite, activeMetaToWrite.name, {
+        activeScenarioId: activeMetaToWrite.id,
+        viewState: viewToWrite,
+        clientUpdatedAt: tsToWrite,
+      });
       if (hydratedUidRef.current === uid) {
         lastSyncedFingerprintRef.current = fpToWrite;
       }
@@ -526,7 +755,7 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
         finalizeWriteStatus(uid);
       }
     }
-  }, [finalizeWriteStatus]);
+  }, [finalizeWriteStatus, bumpClientUpdatedAt]);
 
   // Flush unsaved debounced edits when tab hides or closes
   useEffect(() => {
@@ -576,16 +805,32 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
     guestMigrationSnapshotRef.current = null;
 
     if (!user) {
+      if (authLoading) {
+        return;
+      }
+      try {
+        localStorage.removeItem(LAST_SESSION_UID_KEY);
+      } catch {
+        // ignore
+      }
       setPendingLocalMigration(null);
       setSyncError(null);
       setSyncStatus('local');
-      // Only reload guest state when transitioning away from an authenticated user
-      if (previousUid !== null) {
-        setState(readGuestState());
+      // Reload guest state when transitioning away from an authenticated user (or if booted from a stale lastUid)
+      if (previousUid !== null || initialBootUid !== null) {
+        setStateInternal(readGuestState());
+        setViewStateInternal(readViewStateFromKey(GUEST_VIEW_STATE_STORAGE_KEY));
         setScenarios(readScenariosFromKey(GUEST_SCENARIOS_STORAGE_KEY));
-        setActiveScenarioName(readActiveScenarioName(GUEST_ACTIVE_SCENARIO_KEY));
+        setActiveScenario(readActiveScenario(GUEST_ACTIVE_SCENARIO_KEY));
+        clientUpdatedAtRef.current = readClientUpdatedAt(GUEST_CLIENT_UPDATED_AT_KEY);
       }
       return;
+    }
+
+    try {
+      localStorage.setItem(LAST_SESSION_UID_KEY, user.uid);
+    } catch {
+      // ignore
     }
 
     // Localhost QA preview mode (no live Firestore instance)
@@ -593,7 +838,8 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
       hydratedUidRef.current = user.uid;
       lastSyncedFingerprintRef.current = makeFingerprint(
         stateRef.current,
-        activeScenarioNameRef.current
+        activeScenarioRef.current,
+        viewStateRef.current
       );
       setSyncError(null);
       setSyncStatus('synced');
@@ -604,25 +850,21 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
     const uid = user.uid;
     let cancelled = false;
 
-    // Read guest-only data strictly from guest keys (never from a previous signed-in user's cache)
     const guestState = readGuestState();
+    const guestViewState = readViewStateFromKey(GUEST_VIEW_STATE_STORAGE_KEY);
     const guestScenarios = readScenariosFromKey(GUEST_SCENARIOS_STORAGE_KEY);
-    const guestActiveName = readActiveScenarioName(GUEST_ACTIVE_SCENARIO_KEY);
+    const guestActiveScenario = readActiveScenario(GUEST_ACTIVE_SCENARIO_KEY);
+    const localUidTs = readClientUpdatedAt(uidClientUpdatedAtKey(uid));
 
     // Immediately show this UID's own cached state when switching accounts to prevent leaking user A's UI
     if (previousUid !== null && previousUid !== uid) {
-      let nextCachedState = mergeWithDefaults(null);
-      try {
-        const cachedStateRaw = localStorage.getItem(uidStateKey(uid));
-        if (cachedStateRaw) {
-          nextCachedState = mergeWithDefaults(JSON.parse(cachedStateRaw));
-        }
-      } catch {
-        nextCachedState = mergeWithDefaults(null);
-      }
-      setState(nextCachedState);
+      const nextCachedState = readStateFromKey(uidStateKey(uid));
+      const nextCachedView = readViewStateFromKey(uidViewStateKey(uid));
+      setStateInternal(nextCachedState);
+      setViewStateInternal(nextCachedView);
       setScenarios(readScenariosFromKey(uidScenariosKey(uid)));
-      setActiveScenarioName(readActiveScenarioName(uidActiveScenarioKey(uid)));
+      setActiveScenario(readActiveScenario(uidActiveScenarioKey(uid)));
+      clientUpdatedAtRef.current = localUidTs;
     }
 
     setSyncStatus('loading');
@@ -637,14 +879,48 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
         if (cancelled) return;
 
         if (cloudState.exists && cloudState.state) {
+          const cloudTs = cloudState.clientUpdatedAt ?? 0;
+
+          // Anti-Clobber Rule: if local UID cache has a strictly newer clientUpdatedAt timestamp
+          // (e.g., user toggled Tab 3 / Real 2026 and refreshed before Firestore write finished),
+          // preserve the newer local state and let auto-save push it up to Firestore!
+          if (localUidTs > cloudTs) {
+            const localState = readStateFromKey(uidStateKey(uid));
+            const localView = readViewStateFromKey(uidViewStateKey(uid));
+            const localActive = readActiveScenario(uidActiveScenarioKey(uid));
+            lastSyncedFingerprintRef.current = null;
+            hydratedUidRef.current = uid;
+            clientUpdatedAtRef.current = localUidTs;
+            setStateInternal(localState);
+            setViewStateInternal(localView);
+            setActiveScenario(localActive);
+            setScenarios(cloudScenarios);
+            setSyncError(null);
+            finalizeWriteStatus(uid);
+            return;
+          }
+
           const normalizedState = mergeWithDefaults(cloudState.state);
-          const resolvedName = cloudState.activeScenarioName || DEFAULT_SCENARIO_NAME;
-          lastSyncedFingerprintRef.current = makeFingerprint(normalizedState, resolvedName);
+          const resolvedView = cloudState.viewState
+            ? normalizeViewState(cloudState.viewState)
+            : readViewStateFromKey(uidViewStateKey(uid));
+          const resolvedActive: ActiveScenarioMeta = {
+            id: cloudState.activeScenarioId ?? null,
+            name: cloudState.activeScenarioName ?? null,
+          };
+
+          lastSyncedFingerprintRef.current = makeFingerprint(
+            normalizedState,
+            resolvedActive,
+            resolvedView
+          );
           hydratedUidRef.current = uid;
 
-          setState(normalizedState);
-          setActiveScenarioName(resolvedName);
+          setStateInternal(normalizedState);
+          setViewStateInternal(resolvedView);
+          setActiveScenario(resolvedActive);
           setScenarios(cloudScenarios);
+          clientUpdatedAtRef.current = Math.max(localUidTs, cloudTs);
           setSyncError(null);
           finalizeWriteStatus(uid);
           onNotifyRef.current?.('success', 'הנתונים נטענו מהחשבון שלך');
@@ -659,7 +935,8 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
           if (hasGuestChanges) {
             guestMigrationSnapshotRef.current = {
               state: guestState,
-              activeScenarioName: guestActiveName,
+              viewState: guestViewState,
+              activeScenario: guestActiveScenario,
               scenarios: guestScenarios,
             };
             hydratedUidRef.current = uid;
@@ -671,9 +948,15 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
             finalizeWriteStatus(uid);
           } else {
             const defaultState = mergeWithDefaults(null);
-            lastSyncedFingerprintRef.current = makeFingerprint(defaultState, DEFAULT_SCENARIO_NAME);
-            setState(defaultState);
-            setActiveScenarioName(DEFAULT_SCENARIO_NAME);
+            const defaultActive: ActiveScenarioMeta = { id: null, name: null };
+            const currentView = viewStateRef.current;
+            lastSyncedFingerprintRef.current = makeFingerprint(
+              defaultState,
+              defaultActive,
+              currentView
+            );
+            setStateInternal(defaultState);
+            setActiveScenario(defaultActive);
             hydratedUidRef.current = uid;
             setSyncError(null);
             finalizeWriteStatus(uid);
@@ -686,7 +969,8 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
         if (hasGuestChanges || guestScenarios.length > 0) {
           guestMigrationSnapshotRef.current = {
             state: guestState,
-            activeScenarioName: guestActiveName,
+            viewState: guestViewState,
+            activeScenario: guestActiveScenario,
             scenarios: guestScenarios,
           };
           hydratedUidRef.current = uid;
@@ -698,9 +982,15 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
           finalizeWriteStatus(uid);
         } else {
           const defaultState = mergeWithDefaults(null);
-          lastSyncedFingerprintRef.current = makeFingerprint(defaultState, DEFAULT_SCENARIO_NAME);
-          setState(defaultState);
-          setActiveScenarioName(DEFAULT_SCENARIO_NAME);
+          const defaultActive: ActiveScenarioMeta = { id: null, name: null };
+          const currentView = viewStateRef.current;
+          lastSyncedFingerprintRef.current = makeFingerprint(
+            defaultState,
+            defaultActive,
+            currentView
+          );
+          setStateInternal(defaultState);
+          setActiveScenario(defaultActive);
           setScenarios([]);
           hydratedUidRef.current = uid;
           setSyncError(null);
@@ -710,8 +1000,6 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
       .catch((err) => {
         if (cancelled) return;
         console.error('Failed to hydrate Firestore state:', err);
-        // CRITICAL: keep hydratedUidRef.current === null so auto-save stays STRICTLY LOCKED
-        // and local defaults can NEVER overwrite existing cloud data after a transient load error!
         hydratedUidRef.current = null;
         const msg = mapFirestoreError(err);
         setSyncStatus('error');
@@ -723,7 +1011,7 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
       cancelled = true;
       hydratedUidRef.current = null;
     };
-  }, [user?.uid, hydrationRetryTick, finalizeWriteStatus]);
+  }, [user?.uid, authLoading, hydrationRetryTick, finalizeWriteStatus, initialBootUid]);
 
   // Debounced auto-save to users/{uid}/state/current (1,200ms)
   useEffect(() => {
@@ -731,7 +1019,7 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
     if (hydratedUidRef.current !== user.uid) return;
     if (pendingLocalMigration) return;
 
-    const currentFp = makeFingerprint(state, activeScenarioName);
+    const currentFp = makeFingerprint(state, activeScenario, viewState);
     if (currentFp === lastSyncedFingerprintRef.current) return;
 
     const firestore = db;
@@ -745,11 +1033,17 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
     debounceTimerRef.current = window.setTimeout(() => {
       debounceTimerRef.current = null;
       const stateToSave = mergeWithDefaults(stateRef.current);
-      const nameToSave = activeScenarioNameRef.current;
-      const savedFp = makeFingerprint(stateToSave, nameToSave);
+      const activeToSave = activeScenarioRef.current;
+      const viewToSave = normalizeViewState(viewStateRef.current);
+      const tsToSave = clientUpdatedAtRef.current || bumpClientUpdatedAt(uid);
+      const savedFp = makeFingerprint(stateToSave, activeToSave, viewToSave);
 
       inFlightWritesRef.current += 1;
-      saveCloudState(firestore, uid, stateToSave, nameToSave)
+      saveCloudState(firestore, uid, stateToSave, activeToSave.name, {
+        activeScenarioId: activeToSave.id,
+        viewState: viewToSave,
+        clientUpdatedAt: tsToSave,
+      })
         .then(() => {
           if (hydratedUidRef.current === uid) {
             lastSyncedFingerprintRef.current = savedFp;
@@ -765,7 +1059,11 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
         })
         .finally(() => {
           inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
-          if (hydratedUidRef.current === uid && inFlightWritesRef.current === 0 && debounceTimerRef.current === null) {
+          if (
+            hydratedUidRef.current === uid &&
+            inFlightWritesRef.current === 0 &&
+            debounceTimerRef.current === null
+          ) {
             setSyncStatus((prev) => (prev === 'error' ? 'error' : 'synced'));
           }
         });
@@ -777,7 +1075,7 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
         debounceTimerRef.current = null;
       }
     };
-  }, [state, activeScenarioName, user?.uid, pendingLocalMigration]);
+  }, [state, activeScenario, viewState, user?.uid, pendingLocalMigration, bumpClientUpdatedAt]);
 
   const migrateLocalToCloud = useCallback(async () => {
     const activeUser = userRef.current;
@@ -795,29 +1093,35 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
     const firestore = db;
     const uid = activeUser.uid;
     const stateToMigrate = mergeWithDefaults(snapshot?.state ?? stateRef.current);
-    const nameToMigrate = snapshot?.activeScenarioName ?? activeScenarioNameRef.current;
+    const viewToMigrate = normalizeViewState(snapshot?.viewState ?? viewStateRef.current);
+    const activeToMigrate = snapshot?.activeScenario ?? activeScenarioRef.current;
     const { merged, localOnlyToUpload } = mergeLocalAndCloudScenarios(
       snapshot?.scenarios ?? [],
       scenariosRef.current,
       mergeWithDefaults
     );
 
-    const fpToSave = makeFingerprint(stateToMigrate, nameToMigrate);
+    const tsToSave = bumpClientUpdatedAt(uid);
+    const fpToSave = makeFingerprint(stateToMigrate, activeToMigrate, viewToMigrate);
     inFlightWritesRef.current += 1;
     setSyncStatus('saving');
     try {
       await Promise.all([
-        saveCloudState(firestore, uid, stateToMigrate, nameToMigrate),
+        saveCloudState(firestore, uid, stateToMigrate, activeToMigrate.name, {
+          activeScenarioId: activeToMigrate.id,
+          viewState: viewToMigrate,
+          clientUpdatedAt: tsToSave,
+        }),
         ...localOnlyToUpload.map((s) => saveCloudScenario(firestore, uid, s, false)),
       ]);
       if (hydratedUidRef.current === uid) {
         lastSyncedFingerprintRef.current = fpToSave;
-        setState(stateToMigrate);
-        setActiveScenarioName(nameToMigrate);
+        setStateInternal(stateToMigrate);
+        setViewStateInternal(viewToMigrate);
+        setActiveScenario(activeToMigrate);
         setScenarios(merged);
         setPendingLocalMigration(null);
         setSyncError(null);
-        // Clear guest migration sources so deleted cloud scenarios can never be resurrected
         try {
           localStorage.removeItem(GUEST_SCENARIOS_STORAGE_KEY);
           localStorage.removeItem(GUEST_STATE_STORAGE_KEY);
@@ -840,14 +1144,19 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
       inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
       finalizeWriteStatus(uid);
     }
-  }, [finalizeWriteStatus]);
+  }, [finalizeWriteStatus, bumpClientUpdatedAt]);
 
   const dismissLocalMigration = useCallback(() => {
     guestMigrationSnapshotRef.current = null;
     const defaultState = mergeWithDefaults(null);
-    lastSyncedFingerprintRef.current = makeFingerprint(defaultState, DEFAULT_SCENARIO_NAME);
-    setState(defaultState);
-    setActiveScenarioName(DEFAULT_SCENARIO_NAME);
+    const defaultActive: ActiveScenarioMeta = { id: null, name: null };
+    lastSyncedFingerprintRef.current = makeFingerprint(
+      defaultState,
+      defaultActive,
+      viewStateRef.current
+    );
+    setStateInternal(defaultState);
+    setActiveScenario(defaultActive);
     setPendingLocalMigration(null);
   }, []);
 
@@ -869,13 +1178,18 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
         name: trimmed,
         savedAt: new Date().toISOString(),
         state: mergeWithDefaults(stateRef.current),
+        comparisonChartMode: viewStateRef.current.comparisonChartMode,
       };
 
       const prevScenarios = scenariosRef.current;
-      const prevActiveName = activeScenarioNameRef.current;
+      const prevActive = activeScenarioRef.current;
+      const nextActive: ActiveScenarioMeta = { id, name: trimmed };
 
       setScenarios((prev) => [newScenario, ...prev.filter((s) => s.id !== id)]);
-      setActiveScenarioName(trimmed);
+      activeScenarioRef.current = nextActive;
+      setActiveScenario(nextActive);
+      persistActiveScenarioSync(nextActive);
+      bumpClientUpdatedAt();
 
       const activeUser = userRef.current;
       if (!activeUser || !db) {
@@ -905,7 +1219,7 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
           console.error('Failed to save scenario to Firestore:', err);
           if (hydratedUidRef.current === uid) {
             setScenarios(prevScenarios);
-            setActiveScenarioName(prevActiveName);
+            setActiveScenario(prevActive);
             const msg = mapFirestoreError(err);
             setSyncStatus('error');
             setSyncError(msg);
@@ -917,16 +1231,90 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
           finalizeWriteStatus(uid);
         });
     },
-    [finalizeWriteStatus]
+    [finalizeWriteStatus, persistActiveScenarioSync, bumpClientUpdatedAt]
   );
 
-  const loadScenario = useCallback((id: string) => {
-    const found = scenariosRef.current.find((s) => s.id === id);
+  const updateActiveScenario = useCallback(() => {
+    const active = activeScenarioRef.current;
+    if (!active.id) return;
+    const found = scenariosRef.current.find((s) => s.id === active.id);
     if (!found) return;
-    setState(mergeWithDefaults(found.state));
-    setActiveScenarioName(found.name);
-    onNotifyRef.current?.('success', 'התרחיש נטען בהצלחה');
-  }, []);
+
+    const updatedScenario: SavedScenario = {
+      id: found.id,
+      name: found.name,
+      savedAt: new Date().toISOString(),
+      state: mergeWithDefaults(stateRef.current),
+      comparisonChartMode: viewStateRef.current.comparisonChartMode,
+    };
+
+    const prevScenarios = scenariosRef.current;
+    setScenarios((prev) => [updatedScenario, ...prev.filter((s) => s.id !== found.id)]);
+    bumpClientUpdatedAt();
+
+    const activeUser = userRef.current;
+    if (!activeUser || !db) {
+      onNotifyRef.current?.('success', `התרחיש "${found.name}" עודכן בהצלחה`);
+      return;
+    }
+
+    if (hydratedUidRef.current !== activeUser.uid) {
+      onNotifyRef.current?.('error', 'החיבור לענן טרם הושלם — התרחיש עודכן מקומית בלבד');
+      return;
+    }
+
+    const uid = activeUser.uid;
+    inFlightWritesRef.current += 1;
+    setSyncStatus('saving');
+    saveCloudScenario(db, uid, updatedScenario, true)
+      .then(() => {
+        onNotifyRef.current?.('success', `התרחיש "${found.name}" עודכן בחשבון שלך`);
+      })
+      .catch((err) => {
+        console.error('Failed to update active scenario in Firestore:', err);
+        if (hydratedUidRef.current === uid) {
+          setScenarios(prevScenarios);
+          const msg = mapFirestoreError(err);
+          setSyncStatus('error');
+          setSyncError(msg);
+          onNotifyRef.current?.('error', msg);
+        }
+      })
+      .finally(() => {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+        finalizeWriteStatus(uid);
+      });
+  }, [finalizeWriteStatus, bumpClientUpdatedAt]);
+
+  const loadScenario = useCallback(
+    (id: string) => {
+      const found = scenariosRef.current.find((s) => s.id === id);
+      if (!found) return;
+      const normalized = mergeWithDefaults(found.state);
+      const nextActive: ActiveScenarioMeta = { id: found.id, name: found.name };
+
+      stateRef.current = normalized;
+      activeScenarioRef.current = nextActive;
+      setStateInternal(normalized);
+      setActiveScenario(nextActive);
+      persistStateSync(normalized);
+      persistActiveScenarioSync(nextActive);
+
+      if (found.comparisonChartMode === 'realized' || found.comparisonChartMode === 'paper') {
+        const nextView = normalizeViewState({
+          ...viewStateRef.current,
+          comparisonChartMode: found.comparisonChartMode,
+        });
+        viewStateRef.current = nextView;
+        setViewStateInternal(nextView);
+        persistViewStateSync(nextView);
+      }
+
+      bumpClientUpdatedAt();
+      onNotifyRef.current?.('success', `התרחיש "${found.name}" נטען בהצלחה`);
+    },
+    [persistStateSync, persistActiveScenarioSync, persistViewStateSync, bumpClientUpdatedAt]
+  );
 
   const deleteScenario = useCallback(
     (id: string) => {
@@ -934,11 +1322,15 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
       if (!target) return;
 
       const prevScenarios = scenariosRef.current;
-      const prevActiveName = activeScenarioNameRef.current;
+      const prevActive = activeScenarioRef.current;
 
       setScenarios((prev) => prev.filter((s) => s.id !== id));
-      if (target.name === activeScenarioNameRef.current) {
-        setActiveScenarioName(DEFAULT_SCENARIO_NAME);
+      if (target.id === activeScenarioRef.current.id || target.name === activeScenarioRef.current.name) {
+        const cleared: ActiveScenarioMeta = { id: null, name: null };
+        activeScenarioRef.current = cleared;
+        setActiveScenario(cleared);
+        persistActiveScenarioSync(cleared);
+        bumpClientUpdatedAt();
       }
 
       const activeUser = userRef.current;
@@ -950,7 +1342,7 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
       if (hydratedUidRef.current !== activeUser.uid) {
         onNotifyRef.current?.('error', 'החיבור לענן טרם הושלם — לא ניתן למחוק מהענן כרגע');
         setScenarios(prevScenarios);
-        setActiveScenarioName(prevActiveName);
+        setActiveScenario(prevActive);
         return;
       }
 
@@ -965,7 +1357,7 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
           console.error('Failed to delete scenario from Firestore:', err);
           if (hydratedUidRef.current === uid) {
             setScenarios(prevScenarios);
-            setActiveScenarioName(prevActiveName);
+            setActiveScenario(prevActive);
             const msg = mapFirestoreError(err);
             setSyncStatus('error');
             setSyncError(msg);
@@ -977,35 +1369,62 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
           finalizeWriteStatus(uid);
         });
     },
-    [finalizeWriteStatus]
+    [finalizeWriteStatus, persistActiveScenarioSync, bumpClientUpdatedAt]
   );
 
   const resetToDefaults = useCallback(() => {
     const defaultState = mergeWithDefaults(null);
-    stateRef.current = defaultState;
-    activeScenarioNameRef.current = DEFAULT_SCENARIO_NAME;
-    setState(defaultState);
-    setActiveScenarioName(DEFAULT_SCENARIO_NAME);
+    const clearedActive: ActiveScenarioMeta = { id: null, name: null };
+    // Reset analytical modes to canonical defaults while keeping the user's current activeTab intact
+    const resetView: ViewState = normalizeViewState({
+      ...viewStateRef.current,
+      comparisonChartMode: DEFAULT_VIEW_STATE.comparisonChartMode,
+      comparisonDetailView: DEFAULT_VIEW_STATE.comparisonDetailView,
+    });
 
-    try {
-      const activeUser = userRef.current;
-      const stateKey = activeUser ? uidStateKey(activeUser.uid) : GUEST_STATE_STORAGE_KEY;
-      const nameKey = activeUser ? uidActiveScenarioKey(activeUser.uid) : GUEST_ACTIVE_SCENARIO_KEY;
-      localStorage.setItem(stateKey, JSON.stringify(defaultState));
-      localStorage.setItem(nameKey, DEFAULT_SCENARIO_NAME);
-    } catch {
-      // Ignore storage quota errors
-    }
+    stateRef.current = defaultState;
+    activeScenarioRef.current = clearedActive;
+    viewStateRef.current = resetView;
+
+    setStateInternal(defaultState);
+    setActiveScenario(clearedActive);
+    setViewStateInternal(resetView);
+
+    persistStateSync(defaultState);
+    persistActiveScenarioSync(clearedActive);
+    persistViewStateSync(resetView);
+    bumpClientUpdatedAt();
 
     void flushPendingCloudSave();
-  }, [flushPendingCloudSave]);
+  }, [
+    flushPendingCloudSave,
+    persistStateSync,
+    persistActiveScenarioSync,
+    persistViewStateSync,
+    bumpClientUpdatedAt,
+  ]);
+
+  const isActiveScenarioDirty = useMemo(() => {
+    if (!activeScenario.id) return false;
+    const found = scenarios.find((s) => s.id === activeScenario.id);
+    if (!found) return false;
+    const stateChanged =
+      JSON.stringify(mergeWithDefaults(state)) !== JSON.stringify(mergeWithDefaults(found.state));
+    const chartModeChanged =
+      found.comparisonChartMode !== undefined &&
+      found.comparisonChartMode !== viewState.comparisonChartMode;
+    return stateChanged || chartModeChanged;
+  }, [activeScenario.id, scenarios, state, viewState.comparisonChartMode]);
 
   return {
     state,
     setState,
+    viewState,
+    updateViewState,
     scenarios,
-    activeScenarioName,
-    setActiveScenarioName,
+    activeScenarioId: activeScenario.id,
+    activeScenarioName: activeScenario.name,
+    isActiveScenarioDirty,
     syncStatus,
     syncError,
     pendingLocalMigration,
@@ -1014,8 +1433,10 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
     retryCloudSync,
     flushPendingCloudSave,
     saveScenario,
+    updateActiveScenario,
     loadScenario,
     deleteScenario,
     resetToDefaults,
   };
 }
+

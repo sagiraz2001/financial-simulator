@@ -1,6 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { CheckCircle2, AlertCircle, CloudUpload, X } from 'lucide-react';
-import { ActiveTab } from './types/simulator';
 import { useAuth } from './hooks/useAuth';
 import { useFinancialSimulation } from './hooks/useFinancialSimulation';
 import { exportSimulationToExcel } from './utils/exportExcel';
@@ -20,7 +19,6 @@ interface ToastState {
 }
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('realEstate');
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
@@ -61,13 +59,17 @@ export const App: React.FC = () => {
 
   const {
     state,
+    viewState,
+    updateViewState,
     realEstateResult: reSummary,
     capitalMarketResult: invSummary,
     holdVsSellResult: holdSummary,
     comparisonResult: comparison,
     investmentInputsSynced,
     scenarios,
+    activeScenarioId,
     activeScenarioName,
+    isActiveScenarioDirty,
     syncStatus,
     syncError,
     pendingLocalMigration,
@@ -80,13 +82,17 @@ export const App: React.FC = () => {
     setComparisonMode,
     setShowRealValues,
     saveScenario,
+    updateActiveScenario,
     loadScenario,
     deleteScenario,
     resetToDefaults,
   } = useFinancialSimulation({
     user,
+    authLoading,
     onNotify: showToast,
   });
+
+  const activeTab = viewState.activeTab;
 
   const handleSignOutWithFlush = useCallback(async () => {
     await flushPendingCloudSave();
@@ -102,7 +108,7 @@ export const App: React.FC = () => {
         invSummary,
         comparison,
         holdSummary,
-        activeScenarioName
+        activeScenarioName ?? 'ללא תרחיש טעון'
       );
       showToast('success', 'קובץ ה-Excel (.xlsx) הורד בהצלחה (4 גיליונות RTL)');
     } catch (err) {
@@ -176,13 +182,16 @@ export const App: React.FC = () => {
     <div className="min-h-screen flex flex-col bg-slate-50/80 text-slate-900">
       <Header
         activeTab={activeTab}
-        onTabChange={setActiveTab}
+        onTabChange={(tab) => updateViewState({ activeTab: tab })}
         showRealValues={state.showRealValues}
         onToggleRealValues={setShowRealValues}
         annualInflation={state.investment.annualInflation}
         scenarios={scenarios}
+        activeScenarioId={activeScenarioId}
         activeScenarioName={activeScenarioName}
+        isActiveScenarioDirty={isActiveScenarioDirty}
         onSaveScenario={saveScenario}
+        onUpdateActiveScenario={updateActiveScenario}
         onLoadScenario={loadScenario}
         onDeleteScenario={deleteScenario}
         onReset={() => setResetModalOpen(true)}
@@ -245,6 +254,8 @@ export const App: React.FC = () => {
               showRealValues={state.showRealValues}
               onChange={updateRealEstate}
               chartsSectionRef={chartsSectionRef}
+              chartView={viewState.realEstateChartView}
+              onChartViewChange={(realEstateChartView) => updateViewState({ realEstateChartView })}
             />
           )}
 
@@ -255,6 +266,8 @@ export const App: React.FC = () => {
               showRealValues={state.showRealValues}
               onChange={updateInvestment}
               chartsSectionRef={chartsSectionRef}
+              chartView={viewState.investmentChartView}
+              onChartViewChange={(investmentChartView) => updateViewState({ investmentChartView })}
             />
           )}
 
@@ -272,6 +285,14 @@ export const App: React.FC = () => {
                 updateInvestment({ ...investmentInputsSynced, horizonYears: years });
                 showToast('success', `תקופת שוק ההון הותאמה ל-${years} שנים`);
               }}
+              chartProfitMode={viewState.comparisonChartMode}
+              onChartProfitModeChange={(comparisonChartMode) =>
+                updateViewState({ comparisonChartMode })
+              }
+              detailView={viewState.comparisonDetailView}
+              onDetailViewChange={(comparisonDetailView) =>
+                updateViewState({ comparisonDetailView })
+              }
             />
           )}
         </div>
@@ -293,7 +314,7 @@ export const App: React.FC = () => {
         invSummary={invSummary}
         holdSummary={holdSummary}
         comparison={comparison}
-        scenarioName={activeScenarioName}
+        scenarioName={activeScenarioName ?? 'ללא תרחיש טעון'}
         containerRef={pdfTemplateRef}
       />
 

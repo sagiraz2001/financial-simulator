@@ -31,6 +31,7 @@ import {
   GraceMode,
   HoldVsSellSummary,
   InvestmentInputs,
+  RealEstateChartView,
   RealEstateInputs,
   RealEstateSummary,
 } from '../types/simulator';
@@ -66,9 +67,11 @@ interface RealEstateTabProps {
   showRealValues: boolean;
   onChange: (updated: RealEstateInputs) => void;
   chartsSectionRef?: React.RefObject<HTMLDivElement | null>;
+  chartView?: RealEstateChartView;
+  onChartViewChange?: (view: RealEstateChartView) => void;
 }
 
-type ReChartView = 'cashflow' | 'breakdown' | 'tranches' | 'holdVsSell';
+type ReChartView = RealEstateChartView;
 
 export const RealEstateTab: React.FC<RealEstateTabProps> = ({
   inputs,
@@ -78,8 +81,15 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
   showRealValues,
   onChange,
   chartsSectionRef,
+  chartView: controlledChartView,
+  onChartViewChange,
 }) => {
-  const [chartView, setChartView] = useState<ReChartView>('cashflow');
+  const [localChartView, setLocalChartView] = useState<ReChartView>('cashflow');
+  const chartView = controlledChartView ?? localChartView;
+  const setChartView = (v: ReChartView) => {
+    setLocalChartView(v);
+    onChartViewChange?.(v);
+  };
   const [expensesExpanded, setExpensesExpanded] = useState(false);
   const [milestonesEditOpen, setMilestonesEditOpen] = useState(false);
   const [inspectedCashFlowDate, setInspectedCashFlowDate] = useState<string | null>(null);

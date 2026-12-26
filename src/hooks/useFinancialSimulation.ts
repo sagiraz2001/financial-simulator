@@ -8,6 +8,7 @@ import {
   InvestmentSummary,
   RealEstateInputs,
   RealEstateSummary,
+  ViewState,
 } from '../types/simulator';
 import { calculateHoldVsSell, calculateRealEstate } from '../utils/mortgageEngine';
 import { calculateCapitalMarket } from '../utils/investmentEngine';
@@ -22,6 +23,8 @@ import {
 export interface FinancialSimulationStore {
   state: ReturnType<typeof useSimulatorStorage>['state'];
   setState: ReturnType<typeof useSimulatorStorage>['setState'];
+  viewState: ViewState;
+  updateViewState: ReturnType<typeof useSimulatorStorage>['updateViewState'];
   globalSettings: GlobalSimulationSettings;
   realEstateResult: RealEstateSummary;
   capitalMarketResult: InvestmentSummary;
@@ -29,7 +32,9 @@ export interface FinancialSimulationStore {
   comparisonResult: ComparisonSummary;
   investmentInputsSynced: InvestmentInputs;
   scenarios: ReturnType<typeof useSimulatorStorage>['scenarios'];
-  activeScenarioName: string;
+  activeScenarioId: string | null;
+  activeScenarioName: string | null;
+  isActiveScenarioDirty: boolean;
   syncStatus: CloudSyncStatus;
   syncError: string | null;
   pendingLocalMigration: PendingLocalMigration | null;
@@ -42,6 +47,7 @@ export interface FinancialSimulationStore {
   setComparisonMode: (mode: ComparisonMode) => void;
   setShowRealValues: (showRealValues: boolean) => void;
   saveScenario: (name: string) => void;
+  updateActiveScenario: () => void;
   loadScenario: (id: string) => void;
   deleteScenario: (id: string) => void;
   resetToDefaults: () => void;
@@ -154,6 +160,8 @@ export function useFinancialSimulation(
   return {
     state,
     setState,
+    viewState: storage.viewState,
+    updateViewState: storage.updateViewState,
     globalSettings,
     realEstateResult,
     capitalMarketResult,
@@ -161,7 +169,9 @@ export function useFinancialSimulation(
     comparisonResult,
     investmentInputsSynced,
     scenarios: storage.scenarios,
+    activeScenarioId: storage.activeScenarioId,
     activeScenarioName: storage.activeScenarioName,
+    isActiveScenarioDirty: storage.isActiveScenarioDirty,
     syncStatus: storage.syncStatus,
     syncError: storage.syncError,
     pendingLocalMigration: storage.pendingLocalMigration,
@@ -174,6 +184,7 @@ export function useFinancialSimulation(
     setComparisonMode,
     setShowRealValues,
     saveScenario: storage.saveScenario,
+    updateActiveScenario: storage.updateActiveScenario,
     loadScenario: storage.loadScenario,
     deleteScenario: storage.deleteScenario,
     resetToDefaults: storage.resetToDefaults,
