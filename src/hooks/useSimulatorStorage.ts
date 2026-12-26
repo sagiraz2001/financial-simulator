@@ -981,9 +981,24 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
   );
 
   const resetToDefaults = useCallback(() => {
-    setState(mergeWithDefaults(null));
+    const defaultState = mergeWithDefaults(null);
+    stateRef.current = defaultState;
+    activeScenarioNameRef.current = DEFAULT_SCENARIO_NAME;
+    setState(defaultState);
     setActiveScenarioName(DEFAULT_SCENARIO_NAME);
-  }, []);
+
+    try {
+      const activeUser = userRef.current;
+      const stateKey = activeUser ? uidStateKey(activeUser.uid) : GUEST_STATE_STORAGE_KEY;
+      const nameKey = activeUser ? uidActiveScenarioKey(activeUser.uid) : GUEST_ACTIVE_SCENARIO_KEY;
+      localStorage.setItem(stateKey, JSON.stringify(defaultState));
+      localStorage.setItem(nameKey, DEFAULT_SCENARIO_NAME);
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    void flushPendingCloudSave();
+  }, [flushPendingCloudSave]);
 
   return {
     state,

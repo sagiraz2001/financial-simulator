@@ -12,6 +12,7 @@ import { InvestmentTab } from './components/InvestmentTab';
 import { ComparisonTab } from './components/ComparisonTab';
 import { MobileSummaryBar } from './components/MobileSummaryBar';
 import { PdfReportTemplate } from './components/PdfReportTemplate';
+import { ResetConfirmModal } from './components/ResetConfirmModal';
 
 interface ToastState {
   type: 'success' | 'error';
@@ -22,6 +23,7 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>('realEstate');
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const pdfTemplateRef = useRef<HTMLDivElement>(null);
@@ -183,10 +185,7 @@ export const App: React.FC = () => {
         onSaveScenario={saveScenario}
         onLoadScenario={loadScenario}
         onDeleteScenario={deleteScenario}
-        onReset={() => {
-          resetToDefaults();
-          showToast('success', 'כל הנתונים אופסו לברירת המחדל');
-        }}
+        onReset={() => setResetModalOpen(true)}
         onExportExcel={handleExportExcel}
         onExportPdf={handleExportPdf}
         onPrintPdf={() => window.print()}
@@ -312,6 +311,15 @@ export const App: React.FC = () => {
           <span>{toast.message}</span>
         </div>
       )}
+      <ResetConfirmModal
+        isOpen={resetModalOpen}
+        onCancel={() => setResetModalOpen(false)}
+        onConfirm={() => {
+          resetToDefaults();
+          setResetModalOpen(false);
+          showToast('success', 'הנתונים אופסו לברירת המחדל');
+        }}
+      />
     </div>
   );
 };

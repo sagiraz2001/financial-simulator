@@ -392,10 +392,10 @@ export const Header: React.FC<HeaderProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        onReset();
                         setScenarioMenuOpen(false);
+                        onReset();
                       }}
-                      className="w-full flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-slate-600 hover:text-rose-700 hover:bg-rose-50/70 rounded-xl transition-colors"
+                      className="w-full flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-slate-600 hover:text-rose-700 hover:bg-rose-50/70 rounded-xl cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/40 transition-all"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>איפוס לברירת מחדל</span>

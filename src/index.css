@@ -47,6 +47,34 @@
   animation: dropdownIn 150ms ease-out both;
 }
 
+@keyframes modalBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalCardIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-modal-backdrop {
+  animation: modalBackdropIn 150ms ease-out both;
+}
+
+.animate-modal-card {
+  animation: modalCardIn 150ms ease-out both;
+}
+
 /* Custom Range Slider Styling (RTL-aware) */
 input[type="range"].fin-slider {
   -webkit-appearance: none;
@@ -105,7 +133,9 @@ input[type="range"].fin-slider::-moz-range-thumb:hover {
 
 @media (prefers-reduced-motion: reduce) {
   .animate-tab-in,
-  .animate-dropdown-in {
+  .animate-dropdown-in,
+  .animate-modal-backdrop,
+  .animate-modal-card {
     animation: none !important;
   }
   *,
