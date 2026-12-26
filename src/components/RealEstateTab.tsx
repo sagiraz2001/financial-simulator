@@ -56,6 +56,7 @@ import { HoldVsSellView } from './HoldVsSellView';
 import { DeductionReceiptLine, NetProfitDisclaimer } from './NetProfitDisclaimer';
 import { ResetDefaultButton } from './ResetDefaultButton';
 import { KpiFormulaPopover } from './KpiFormulaPopover';
+import { ChartScrubBar, useIsMobileViewport } from './ChartScrubBar';
 
 interface RealEstateTabProps {
   inputs: RealEstateInputs;
@@ -81,6 +82,9 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
   const [chartView, setChartView] = useState<ReChartView>('cashflow');
   const [expensesExpanded, setExpensesExpanded] = useState(false);
   const [milestonesEditOpen, setMilestonesEditOpen] = useState(false);
+  const [inspectedCashFlowDate, setInspectedCashFlowDate] = useState<string | null>(null);
+  const [inspectedBreakdownName, setInspectedBreakdownName] = useState<string | null>(null);
+  const isMobile = useIsMobileViewport();
   const [customCushionMode, setCustomCushionMode] = useState(
     inputs.cashCushion !== 0 && inputs.cashCushion !== 30_000 && inputs.cashCushion !== 40_000
   );
@@ -2341,11 +2345,68 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
 
             {chartView === 'cashflow' && (
               <div className="space-y-3">
-                <div className="h-72 sm:h-80 w-full" dir="ltr">
+                {(() => {
+                  const inspected =
+                    inspectedCashFlowDate !== null
+                      ? (cashFlowData.find((d) => d.dateLabel === inspectedCashFlowDate) ?? null)
+                      : null;
+                  if (!inspected) {
+                    return (
+                      <ChartScrubBar
+                        hasSelection={false}
+                        onClear={() => setInspectedCashFlowDate(null)}
+                        hint="גע או גרור על הגרף כדי לבדוק תזרים בכל חודש"
+                      />
+                    );
+                  }
+                  return (
+                    <ChartScrubBar hasSelection={true} onClear={() => setInspectedCashFlowDate(null)}>
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-900 truncate">
+                            {inspected.dateFullLabel} • {inspected.phase}
+                          </span>
+                          <span
+                            className={`text-[11px] font-extrabold shrink-0 ${
+                              inspected.disposable >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                            }`}
+                          >
+                            פנוי: {formatILS(inspected.disposable, true)}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px]">
+                          <span className="text-slate-600">
+                            החזר הלוואות + ביטוח: <strong className="text-slate-800">{formatILS(inspected.mortgage)}</strong>
+                          </span>
+                          {inspected.rent > 0 && (
+                            <span className="text-emerald-700">
+                              שכירות נטו: <strong>{formatILS(inspected.rent)}</strong>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </ChartScrubBar>
+                  );
+                })()}
+                <div className="h-[320px] sm:h-80 w-full" dir="ltr">
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart
                       data={cashFlowData}
-                      margin={{ top: 22, right: 26, left: 6, bottom: 8 }}
+                      margin={{ top: 22, right: isMobile ? 8 : 26, left: isMobile ? 0 : 6, bottom: 8 }}
+                      onMouseMove={(state) => {
+                        if (!isMobile) return;
+                        const idx = state?.activeTooltipIndex;
+                        if (typeof idx === 'number' && cashFlowData[idx]) {
+                          setInspectedCashFlowDate(cashFlowData[idx].dateLabel);
+                        }
+                      }}
+                      onClick={(state) => {
+                        if (!isMobile) return;
+                        const idx = state?.activeTooltipIndex;
+                        if (typeof idx === 'number' && cashFlowData[idx]) {
+                          setInspectedCashFlowDate(cashFlowData[idx].dateLabel);
+                        }
+                      }}
                     >
                       <defs>
                         <linearGradient id="disposableGradCalm" x1="0" y1="0" x2="0" y2="1">
@@ -2364,24 +2425,27 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                       <YAxis
                         tick={{ fontSize: 11, fill: '#64748B' }}
                         tickFormatter={(v) => formatCompactILS(v)}
-                        width={60}
+                        width={isMobile ? 48 : 58}
                         axisLine={false}
                         tickLine={false}
                       />
                       <Tooltip
+                        allowEscapeViewBox={{ x: false, y: false }}
+                        offset={20}
+                        wrapperStyle={{ pointerEvents: 'none', zIndex: 30 }}
                         content={({ active, payload }) => {
-                          if (!active || !payload?.length) return null;
+                          if (isMobile || !active || !payload?.length) return null;
                           const d = payload[0].payload;
                           return (
                             <div
                               dir="rtl"
-                              className="bg-white border border-slate-200 rounded-xl shadow-lg p-3 text-xs space-y-1.5 tabular-nums min-w-[205px]"
+                              className="pointer-events-none bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl shadow-md p-2.5 text-xs space-y-1 tabular-nums max-w-[235px]"
                             >
                               <div className="font-bold text-slate-900 border-b border-slate-100 pb-1 flex items-center gap-1.5">
                                 <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" />
                                 <span>{d.dateFullLabel} • {d.phase}</span>
                               </div>
-                              <div className="flex justify-between gap-5">
+                              <div className="flex justify-between gap-3">
                                 <span className="text-slate-500">תזרים חודשי פנוי:</span>
                                 <span
                                   className={`font-bold ${
@@ -2391,14 +2455,14 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                                   {formatILS(d.disposable, true)}
                                 </span>
                               </div>
-                              <div className="flex justify-between gap-5">
+                              <div className="flex justify-between gap-3">
                                 <span className="text-slate-500">החזר הלוואות + ביטוח:</span>
                                 <span className="font-semibold text-slate-800">
                                   {formatILS(d.mortgage)}
                                 </span>
                               </div>
                               {d.rent > 0 && (
-                                <div className="flex justify-between gap-5">
+                                <div className="flex justify-between gap-3">
                                   <span className="text-slate-500">שכירות נטו:</span>
                                   <span className="font-semibold text-emerald-700">
                                     {formatILS(d.rent)}
@@ -2500,12 +2564,51 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
             )}
 
             {chartView === 'breakdown' && (
-              <div className="space-y-5">
-                <div className="h-60 w-full" dir="ltr">
+              <div className="space-y-4">
+                {(() => {
+                  const inspected =
+                    inspectedBreakdownName !== null
+                      ? (breakdownData.find((d) => d.name === inspectedBreakdownName) ?? null)
+                      : null;
+                  if (!inspected) {
+                    return (
+                      <ChartScrubBar
+                        hasSelection={false}
+                        onClear={() => setInspectedBreakdownName(null)}
+                        hint="גע על עמודה בגרף כדי לראות את הסכום המדויק"
+                      />
+                    );
+                  }
+                  return (
+                    <ChartScrubBar hasSelection={true} onClear={() => setInspectedBreakdownName(null)}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-900">{inspected.name}</span>
+                        <span className="font-extrabold text-indigo-700">
+                          {formatILS(inspected.value, true)}
+                        </span>
+                      </div>
+                    </ChartScrubBar>
+                  );
+                })()}
+                <div className="h-[280px] sm:h-64 w-full" dir="ltr">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart
                       data={breakdownData}
-                      margin={{ top: 10, right: 8, left: 6, bottom: 10 }}
+                      margin={{ top: 10, right: isMobile ? 4 : 8, left: isMobile ? 0 : 6, bottom: 10 }}
+                      onMouseMove={(state) => {
+                        if (!isMobile) return;
+                        const idx = state?.activeTooltipIndex;
+                        if (typeof idx === 'number' && breakdownData[idx]) {
+                          setInspectedBreakdownName(breakdownData[idx].name);
+                        }
+                      }}
+                      onClick={(state) => {
+                        if (!isMobile) return;
+                        const idx = state?.activeTooltipIndex;
+                        if (typeof idx === 'number' && breakdownData[idx]) {
+                          setInspectedBreakdownName(breakdownData[idx].name);
+                        }
+                      }}
                     >
                       <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                       <XAxis
@@ -2517,18 +2620,21 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                       <YAxis
                         tick={{ fontSize: 11, fill: '#64748B' }}
                         tickFormatter={(v) => formatCompactILS(v)}
-                        width={60}
+                        width={isMobile ? 48 : 58}
                         axisLine={false}
                         tickLine={false}
                       />
                       <Tooltip
+                        allowEscapeViewBox={{ x: false, y: false }}
+                        offset={20}
+                        wrapperStyle={{ pointerEvents: 'none', zIndex: 30 }}
                         content={({ active, payload }) => {
-                          if (!active || !payload?.length) return null;
+                          if (isMobile || !active || !payload?.length) return null;
                           const d = payload[0].payload;
                           return (
                             <div
                               dir="rtl"
-                              className="bg-white border border-slate-200 rounded-xl shadow-lg p-2.5 text-xs tabular-nums"
+                              className="pointer-events-none bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl shadow-md p-2.5 text-xs tabular-nums max-w-[200px]"
                             >
                               <div className="font-bold text-slate-800">{d.name}</div>
                               <div className="font-extrabold text-indigo-700 mt-0.5">

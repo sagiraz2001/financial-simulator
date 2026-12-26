@@ -28,6 +28,7 @@ import {
 } from '../types/simulator';
 import { deflateToToday, formatCompactILS, formatILS, formatPercent } from '../utils/formatters';
 import { DeductionReceiptLine, NetProfitDisclaimer } from './NetProfitDisclaimer';
+import { ChartScrubBar, useIsMobileViewport } from './ChartScrubBar';
 
 interface ComparisonTabProps {
   mode: ComparisonMode;
@@ -51,22 +52,24 @@ function computeDynamicYAxis(values: number[]): {
   const rawMin = Math.min(0, ...values);
   const rawMax = Math.max(0, ...values);
   const span = Math.max(50_000, rawMax - rawMin);
-  const targetMin = rawMin < 0 ? rawMin - span * 0.14 : 0;
-  const targetMax = rawMax > 0 ? rawMax + span * 0.14 : 0;
+  const targetMin = rawMin < 0 ? rawMin - span * 0.085 : 0;
+  const targetMax = rawMax > 0 ? rawMax + span * 0.085 : 0;
   const paddedSpan = Math.max(50_000, targetMax - targetMin);
 
   const candidateSteps = [
-    10_000, 25_000, 50_000, 100_000, 200_000, 250_000, 500_000, 1_000_000, 2_000_000,
+    10_000, 25_000, 50_000, 100_000, 150_000, 200_000, 250_000, 500_000, 1_000_000, 2_000_000,
   ];
   const step =
-    candidateSteps.find((s) => paddedSpan / s <= 6.5) ??
-    Math.ceil(paddedSpan / 6 / 1_000_000) * 1_000_000;
+    candidateSteps.find((s) => paddedSpan / s <= 8.5) ??
+    Math.ceil(paddedSpan / 7 / 1_000_000) * 1_000_000;
 
-  const domainMin = Math.floor(targetMin / step) * step;
-  const domainMax = Math.ceil(targetMax / step) * step;
+  const snapUnit = step >= 50_000 ? step / 2 : step;
+  const domainMin = rawMin < 0 ? Math.floor(targetMin / snapUnit) * snapUnit : 0;
+  const domainMax = rawMax > 0 ? Math.ceil(targetMax / snapUnit) * snapUnit : 0;
 
   const ticks: number[] = [];
-  for (let t = domainMin; t <= domainMax + 0.5; t += step) {
+  const firstTick = Math.ceil(domainMin / step) * step;
+  for (let t = firstTick; t <= domainMax + 0.5; t += step) {
     ticks.push(Math.round(t));
   }
   return { domain: [domainMin, domainMax], ticks };
@@ -86,6 +89,8 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
   const [detailView, setDetailView] = useState<DetailView>('table');
   const [chartProfitMode, setChartProfitMode] = useState<ChartProfitMode>('realized');
   const [showModeExplainer, setShowModeExplainer] = useState(false);
+  const [inspectedMonth, setInspectedMonth] = useState<number | null>(null);
+  const isMobile = useIsMobileViewport();
 
   const roundedReYears = Math.max(1, Math.round(reSummary.totalYears));
   const horizonMismatch = mode === 'custom' && roundedReYears !== investmentHorizonYears;
@@ -484,7 +489,7 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
       </div>
 
       {/* Dual-Line Cumulative Net Profit Chart */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-5 space-y-4">
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-3 sm:p-5 space-y-3.5 sm:space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <h3 className="text-base font-bold text-slate-900">
@@ -579,11 +584,93 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
           </span>
         </div>
 
-        <div className="h-[275px] sm:h-[350px] w-full" dir="ltr">
+        {/* Mobile Docked Live Scrub Readout Strip (0% Chart Occlusion) */}
+        {(() => {
+          const inspected =
+            inspectedMonth !== null
+              ? (timelineData.find((d) => d.month === inspectedMonth) ?? null)
+              : null;
+          if (!inspected) {
+            return (
+              <ChartScrubBar
+                hasSelection={false}
+                onClear={() => setInspectedMonth(null)}
+                hint="גע או גרור על הגרף כדי לבדוק כל חודש"
+              />
+            );
+          }
+          const reVal = inspected.realEstateChartVal;
+          const cmVal = inspected.capitalMarketChartVal;
+          const diff = reVal - cmVal;
+          const phaseBadge =
+            inspected.phase === 'sale'
+              ? { label: 'מכירה ומימוש', cls: 'bg-indigo-100 text-indigo-800' }
+              : inspected.phase === 'rental'
+                ? { label: 'השכרה והחזקה', cls: 'bg-emerald-100 text-emerald-800' }
+                : { label: 'תקופת בנייה', cls: 'bg-amber-100 text-amber-800' };
+          return (
+            <ChartScrubBar hasSelection={true} onClear={() => setInspectedMonth(null)}>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-bold text-slate-900 truncate">{inspected.yearLabel}</span>
+                    <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${phaseBadge.cls}`}>
+                      {phaseBadge.label}
+                    </span>
+                  </div>
+                  <span className={`text-[11px] font-extrabold shrink-0 ${diff >= 0 ? 'text-indigo-700' : 'text-emerald-700'}`}>
+                    פער: {formatILS(Math.abs(diff))}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px]">
+                  <span className="text-slate-700">
+                    נדל&quot;ן:{' '}
+                    <strong className={reVal < 0 ? 'text-rose-700' : 'text-indigo-700'}>
+                      {formatILS(reVal, true)}
+                    </strong>
+                    {chartProfitMode === 'realized' && (
+                      <span className="text-[10px] text-slate-500 mr-1">
+                        (הוצ׳ −{formatCompactILS(inspected.cumExpensesDisplay)}
+                        {inspected.cumNetRentDisplay > 0 ? ` · שכ׳ +${formatCompactILS(inspected.cumNetRentDisplay)}` : ''})
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-slate-700">
+                    שוק ההון:{' '}
+                    <strong className={cmVal < 0 ? 'text-rose-700' : 'text-emerald-700'}>
+                      {formatILS(cmVal, true)}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            </ChartScrubBar>
+          );
+        })()}
+
+        <div className="h-[360px] md:h-[440px] w-full" dir="ltr">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart
               data={timelineData}
-              margin={{ top: 22, right: 20, left: 6, bottom: 8 }}
+              margin={{
+                top: 22,
+                right: isMobile ? 6 : 18,
+                left: isMobile ? 0 : 6,
+                bottom: 6,
+              }}
+              onMouseMove={(state) => {
+                if (!isMobile) return;
+                const idx = state?.activeTooltipIndex;
+                if (typeof idx === 'number' && timelineData[idx]) {
+                  setInspectedMonth(timelineData[idx].month);
+                }
+              }}
+              onClick={(state) => {
+                if (!isMobile) return;
+                const idx = state?.activeTooltipIndex;
+                if (typeof idx === 'number' && timelineData[idx]) {
+                  setInspectedMonth(timelineData[idx].month);
+                }
+              }}
             >
               <CartesianGrid
                 strokeDasharray="3 3"
@@ -611,9 +698,9 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
               <XAxis
                 dataKey="dateLabel"
                 tick={{ fontSize: 11, fill: '#64748B' }}
-                minTickGap={46}
+                minTickGap={isMobile ? 36 : 46}
                 interval="preserveStartEnd"
-                padding={{ left: 6, right: 16 }}
+                padding={{ left: isMobile ? 4 : 8, right: isMobile ? 8 : 16 }}
                 axisLine={{ stroke: '#E2E8F0' }}
                 tickLine={false}
               />
@@ -622,14 +709,17 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                 ticks={yAxisConfig.ticks}
                 tick={{ fontSize: 11, fill: '#64748B' }}
                 tickFormatter={(v) => formatCompactILS(v)}
-                width={64}
+                width={isMobile ? 50 : 60}
                 axisLine={false}
                 tickLine={false}
               />
               <Tooltip
-                cursor={{ stroke: '#CBD5E1', strokeWidth: 1, strokeDasharray: '3 3' }}
+                cursor={{ stroke: '#CBD5E1', strokeWidth: 1.25, strokeDasharray: '3 3' }}
+                allowEscapeViewBox={{ x: false, y: false }}
+                offset={20}
+                wrapperStyle={{ pointerEvents: 'none', zIndex: 30 }}
                 content={({ active, payload }) => {
-                  if (!active || !payload?.length) return null;
+                  if (isMobile || !active || !payload?.length) return null;
                   const d = payload[0].payload;
                   const reVal = d.realEstateChartVal;
                   const cmVal = d.capitalMarketChartVal;
@@ -645,19 +735,19 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                   return (
                     <div
                       dir="rtl"
-                      className="bg-white border border-slate-200 rounded-xl shadow-lg p-3 text-xs space-y-2 tabular-nums w-[250px] max-w-[calc(100vw-2rem)]"
+                      className="pointer-events-none bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl shadow-md p-2.5 text-xs space-y-1.5 tabular-nums w-[228px] max-w-[235px]"
                     >
-                      <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5">
+                      <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1">
                         <span className="font-bold text-slate-900">{d.yearLabel}</span>
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${phaseBadge.cls}`}
+                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${phaseBadge.cls}`}
                         >
                           {phaseBadge.label}
                         </span>
                       </div>
 
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 text-slate-600">
                             <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" />
                             {chartProfitMode === 'realized' ? 'נדל"ן (ממומש):' : 'נדל"ן (על הנייר):'}
@@ -671,12 +761,12 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                           </span>
                         </div>
                         {chartProfitMode === 'realized' && (
-                          <div className="text-[10px] text-slate-500 pr-3.5 leading-snug space-y-0.5">
+                          <div className="text-[10px] text-slate-500 pr-3 leading-tight space-y-0.5">
                             <div>
-                              הוצאות מצטברות: <span className="text-rose-700 font-semibold">−{formatILS(d.cumExpensesDisplay)}</span>
+                              הוצאות: <span className="text-rose-700 font-semibold">−{formatILS(d.cumExpensesDisplay)}</span>
                               {d.cumNetRentDisplay > 0 && (
                                 <>
-                                  {' • '}שכירות נטו:{' '}
+                                  {' · '}שכ׳:{' '}
                                   <span className="text-emerald-700 font-semibold">
                                     +{formatILS(d.cumNetRentDisplay)}
                                   </span>
@@ -685,7 +775,7 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                             </div>
                             {d.saleGainDisplay !== 0 && (
                               <div>
-                                רווח הון נטו במכירה:{' '}
+                                רווח הון במכירה:{' '}
                                 <span
                                   className={`font-semibold ${
                                     d.saleGainDisplay >= 0 ? 'text-emerald-700' : 'text-rose-700'
@@ -699,7 +789,7 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-slate-600">
                           <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
                           שוק ההון (אחרי מס):
@@ -713,9 +803,9 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between gap-3 pt-1.5 border-t border-slate-100 text-[11px]">
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 text-[11px]">
                         <span className="text-slate-500">
-                          {reLeads ? 'יתרון נדל"ן בנקודה זו:' : 'יתרון שוק ההון בנקודה זו:'}
+                          {reLeads ? 'יתרון נדל"ן:' : 'יתרון שוק ההון:'}
                         </span>
                         <span
                           className={`font-extrabold ${
@@ -739,7 +829,7 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                   stroke="#6366F1"
                   strokeDasharray="3 3"
                   label={{
-                    value: `מסירה (${comparison.handoverDateLabel})`,
+                    value: `מסירה · ${comparison.handoverDateLabel}`,
                     position: 'insideBottomRight',
                     dx: -4,
                     dy: -6,

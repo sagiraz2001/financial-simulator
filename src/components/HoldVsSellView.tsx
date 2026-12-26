@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ResponsiveContainer,
   LineChart,
@@ -20,6 +20,7 @@ import { DEFAULT_RE_MARKET_BENCHMARKS_2026 } from '../config/israeliBenchmarks';
 import { deflateToToday, formatCompactILS, formatILS } from '../utils/formatters';
 import { ResetDefaultButton } from './ResetDefaultButton';
 import { SliderInput } from './SliderInput';
+import { ChartScrubBar, useIsMobileViewport } from './ChartScrubBar';
 
 interface HoldVsSellViewProps {
   holdSummary: HoldVsSellSummary;
@@ -46,6 +47,8 @@ export const HoldVsSellView: React.FC<HoldVsSellViewProps> = ({
   showRealValues,
   annualInflation,
 }) => {
+  const [inspectedYear, setInspectedYear] = useState<string | null>(null);
+  const isMobile = useIsMobileViewport();
   const trackLabel =
     RISK_PROFILES.find((p) => p.id === stockTrackId)?.shortLabel ?? 'שוק ההון';
   const defl = (val: number, yrsFromHandover: number) =>
@@ -159,11 +162,64 @@ export const HoldVsSellView: React.FC<HoldVsSellViewProps> = ({
           )}
         </div>
 
-        <div className="h-64 sm:h-72 w-full" dir="ltr">
+        {(() => {
+          const inspected =
+            inspectedYear !== null
+              ? (chartData.find((d) => d.label === inspectedYear) ?? null)
+              : null;
+          if (!inspected) {
+            return (
+              <ChartScrubBar
+                hasSelection={false}
+                onClear={() => setInspectedYear(null)}
+                hint="גע או גרור על הגרף כדי לבדוק כל שנה"
+              />
+            );
+          }
+          const dDiff = inspected.holdNetWealth - inspected.sellAndInvestNetWealth;
+          return (
+            <ChartScrubBar hasSelection={true} onClear={() => setInspectedYear(null)}>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-900">
+                    שנת {inspected.calendarYear} (שנה {inspected.yearFromHandover})
+                  </span>
+                  <span className={`text-[11px] font-extrabold ${dDiff >= 0 ? 'text-indigo-700' : 'text-emerald-700'}`}>
+                    {dDiff >= 0 ? 'יתרון להחזקה:' : 'יתרון למכירה:'} {formatILS(Math.abs(dDiff))}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px]">
+                  <span className="text-indigo-700">
+                    המשך החזקה: <strong>{formatILS(inspected.holdNetWealth, true)}</strong>
+                  </span>
+                  <span className="text-emerald-700">
+                    מכירה + שוק ההון: <strong>{formatILS(inspected.sellAndInvestNetWealth, true)}</strong>
+                  </span>
+                </div>
+              </div>
+            </ChartScrubBar>
+          );
+        })()}
+
+        <div className="h-[300px] sm:h-72 w-full" dir="ltr">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart
               data={chartData}
-              margin={{ top: 14, right: 20, left: 6, bottom: 6 }}
+              margin={{ top: 14, right: isMobile ? 6 : 20, left: isMobile ? 0 : 6, bottom: 6 }}
+              onMouseMove={(state) => {
+                if (!isMobile) return;
+                const idx = state?.activeTooltipIndex;
+                if (typeof idx === 'number' && chartData[idx]) {
+                  setInspectedYear(chartData[idx].label);
+                }
+              }}
+              onClick={(state) => {
+                if (!isMobile) return;
+                const idx = state?.activeTooltipIndex;
+                if (typeof idx === 'number' && chartData[idx]) {
+                  setInspectedYear(chartData[idx].label);
+                }
+              }}
             >
               <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.7} vertical={false} />
               <XAxis
@@ -175,45 +231,48 @@ export const HoldVsSellView: React.FC<HoldVsSellViewProps> = ({
               <YAxis
                 tick={{ fontSize: 11, fill: '#64748B' }}
                 tickFormatter={(v) => formatCompactILS(v)}
-                width={60}
+                width={isMobile ? 48 : 58}
                 axisLine={false}
                 tickLine={false}
               />
               <Tooltip
+                allowEscapeViewBox={{ x: false, y: false }}
+                offset={20}
+                wrapperStyle={{ pointerEvents: 'none', zIndex: 30 }}
                 content={({ active, payload }) => {
-                  if (!active || !payload?.length) return null;
+                  if (isMobile || !active || !payload?.length) return null;
                   const d = payload[0].payload;
-                  const diff = d.holdNetWealth - d.sellAndInvestNetWealth;
+                  const dDiff = d.holdNetWealth - d.sellAndInvestNetWealth;
                   return (
                     <div
                       dir="rtl"
-                      className="bg-white border border-slate-200 rounded-xl shadow-lg p-3 text-xs space-y-1.5 tabular-nums min-w-[220px]"
+                      className="pointer-events-none bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl shadow-md p-2.5 text-xs space-y-1 tabular-nums max-w-[235px]"
                     >
                       <div className="font-bold text-slate-900 border-b border-slate-100 pb-1">
                         שנת {d.calendarYear} (שנה {d.yearFromHandover} מהמסירה)
                       </div>
-                      <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="inline-flex items-center gap-1.5 text-slate-600">
                           <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" />
-                          המשך החזקת הדירה:
+                          המשך החזקה:
                         </span>
                         <span className="font-bold text-indigo-700">{formatILS(d.holdNetWealth, true)}</span>
                       </div>
-                      <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="inline-flex items-center gap-1.5 text-slate-600">
                           <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                          מכירה מיד + שוק ההון:
+                          מכירה + שוק ההון:
                         </span>
                         <span className="font-bold text-emerald-700">{formatILS(d.sellAndInvestNetWealth, true)}</span>
                       </div>
-                      <div className="flex justify-between gap-4 pt-1 border-t border-slate-100 text-[11px] text-slate-600">
-                        <span>{diff >= 0 ? 'יתרון להחזקה:' : 'יתרון למכירה:'}</span>
-                        <span className={`font-extrabold ${diff >= 0 ? 'text-indigo-700' : 'text-emerald-700'}`}>
-                          {formatILS(Math.abs(diff))}
+                      <div className="flex justify-between gap-3 pt-1 border-t border-slate-100 text-[11px] text-slate-600">
+                        <span>{dDiff >= 0 ? 'יתרון להחזקה:' : 'יתרון למכירה:'}</span>
+                        <span className={`font-extrabold ${dDiff >= 0 ? 'text-indigo-700' : 'text-emerald-700'}`}>
+                          {formatILS(Math.abs(dDiff))}
                         </span>
                       </div>
-                      <div className="flex justify-between gap-4 text-[11px] text-slate-500">
-                        <span>שכירות / משכנתא חודשית:</span>
+                      <div className="flex justify-between gap-3 text-[10px] text-slate-500">
+                        <span>שכירות / משכנתא:</span>
                         <span>
                           {formatILS(d.monthlyRent)} / {formatILS(d.monthlyMortgageAndIns)}
                         </span>

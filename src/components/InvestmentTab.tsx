@@ -31,6 +31,7 @@ import { AccordionSection } from './AccordionSection';
 import { MethodologyDrawer } from './MethodologyDrawer';
 import { DeductionReceiptLine, NetProfitDisclaimer } from './NetProfitDisclaimer';
 import { ResetDefaultButton } from './ResetDefaultButton';
+import { ChartScrubBar, useIsMobileViewport } from './ChartScrubBar';
 
 interface InvestmentTabProps {
   inputs: InvestmentInputs;
@@ -51,6 +52,8 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
 }) => {
   const [chartView, setChartView] = useState<InvChartView>('growth');
   const [hoveredTrackId, setHoveredTrackId] = useState<RiskProfileId | null>(null);
+  const [inspectedYear, setInspectedYear] = useState<string | null>(null);
+  const isMobile = useIsMobileViewport();
 
   const coreTracks = RISK_PROFILES.filter((p) => p.tier === 'core');
   const secondaryTracks = RISK_PROFILES.filter((p) => p.tier === 'secondary');
@@ -944,182 +947,293 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
             </div>
 
             {chartView === 'growth' && (
-              <div className="h-72 sm:h-80 w-full" dir="ltr">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart
-                    data={growthChartData}
-                    margin={{ top: 14, right: 14, left: 6, bottom: 5 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.7} vertical={false} />
-                    <XAxis
-                      dataKey="year"
-                      tick={{ fontSize: 11, fill: '#64748B' }}
-                      axisLine={{ stroke: '#E2E8F0' }}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fontSize: 11, fill: '#64748B' }}
-                      tickFormatter={(v) => formatCompactILS(v)}
-                      width={60}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (!active || !payload?.length) return null;
-                        const d = payload[0].payload;
-                        return (
-                          <div
-                            dir="rtl"
-                            className="bg-white border border-slate-200 rounded-xl shadow-lg p-3 text-xs space-y-1.5 tabular-nums min-w-[200px]"
-                          >
-                            <div className="font-bold text-slate-900 border-b border-slate-100 pb-1">
-                              {d.year}
-                            </div>
-                            <div className="flex justify-between gap-4">
-                              <span className="text-slate-500">הפקדה חודשית:</span>
-                              <span className="font-semibold text-slate-800">{formatILS(d.monthlyAtYearEnd)}</span>
-                            </div>
-                            <div className="flex items-center justify-between gap-4">
-                              <span className="inline-flex items-center gap-1.5 text-slate-500">
-                                <span className="w-2 h-2 rounded-full bg-slate-400 shrink-0" />
-                                סך הפקדות:
-                              </span>
-                              <span className="font-semibold text-slate-800">{formatILS(d.deposits)}</span>
-                            </div>
-                            <div className="flex items-center justify-between gap-4">
-                              <span className="inline-flex items-center gap-1.5 text-slate-500">
-                                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                                רווח נטו:
-                              </span>
-                              <span
-                                className={`font-semibold ${
-                                  d.actualProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                                }`}
-                              >
-                                {formatILS(d.actualProfit, true)}
-                              </span>
-                            </div>
-                            <div className="flex justify-between gap-4 pt-1 border-t border-slate-100">
-                              <span className="font-bold text-slate-900">שווי נטו:</span>
-                              <span className="font-extrabold text-indigo-700">
-                                {formatILS(d.totalNet)}
-                              </span>
-                            </div>
-                          </div>
-                        );
+              <div className="space-y-3">
+                {(() => {
+                  const inspected =
+                    inspectedYear !== null
+                      ? (growthChartData.find((d) => d.year === inspectedYear) ?? null)
+                      : null;
+                  if (!inspected) {
+                    return (
+                      <ChartScrubBar
+                        hasSelection={false}
+                        onClear={() => setInspectedYear(null)}
+                        hint="גע או גרור על הגרף כדי לבדוק כל שנה"
+                      />
+                    );
+                  }
+                  return (
+                    <ChartScrubBar hasSelection={true} onClear={() => setInspectedYear(null)}>
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-900">{inspected.year}</span>
+                          <span className="text-[11px] font-extrabold text-indigo-700">
+                            שווי נטו: {formatILS(inspected.totalNet)}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px]">
+                          <span className="text-slate-600">
+                            הפקדות: <strong className="text-slate-800">{formatILS(inspected.deposits)}</strong>
+                          </span>
+                          <span className="text-slate-600">
+                            רווח נטו:{' '}
+                            <strong className={inspected.actualProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'}>
+                              {formatILS(inspected.actualProfit, true)}
+                            </strong>
+                          </span>
+                        </div>
+                      </div>
+                    </ChartScrubBar>
+                  );
+                })()}
+                <div className="h-[320px] sm:h-80 w-full" dir="ltr">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart
+                      data={growthChartData}
+                      margin={{ top: 14, right: isMobile ? 6 : 14, left: isMobile ? 0 : 6, bottom: 5 }}
+                      onMouseMove={(state) => {
+                        if (!isMobile) return;
+                        const idx = state?.activeTooltipIndex;
+                        if (typeof idx === 'number' && growthChartData[idx]) {
+                          setInspectedYear(growthChartData[idx].year);
+                        }
                       }}
-                    />
-                    {summary.increaseImpact.stepUpYears.map((yr) => (
-                      <ReferenceLine
-                        key={yr}
-                        x={`שנה ${yr}`}
-                        stroke="#4F46E5"
-                        strokeDasharray="3 3"
-                        label={{
-                          value:
-                            summary.increaseImpact.extraDeposited < 0
-                              ? 'שינוי הפקדה'
-                              : 'הגדלת הפקדה',
-                          position: 'insideTopRight',
-                          fill: '#4338CA',
-                          fontSize: 10,
+                      onClick={(state) => {
+                        if (!isMobile) return;
+                        const idx = state?.activeTooltipIndex;
+                        if (typeof idx === 'number' && growthChartData[idx]) {
+                          setInspectedYear(growthChartData[idx].year);
+                        }
+                      }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.7} vertical={false} />
+                      <XAxis
+                        dataKey="year"
+                        tick={{ fontSize: 11, fill: '#64748B' }}
+                        axisLine={{ stroke: '#E2E8F0' }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fontSize: 11, fill: '#64748B' }}
+                        tickFormatter={(v) => formatCompactILS(v)}
+                        width={isMobile ? 48 : 58}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        allowEscapeViewBox={{ x: false, y: false }}
+                        offset={20}
+                        wrapperStyle={{ pointerEvents: 'none', zIndex: 30 }}
+                        content={({ active, payload }) => {
+                          if (isMobile || !active || !payload?.length) return null;
+                          const d = payload[0].payload;
+                          return (
+                            <div
+                              dir="rtl"
+                              className="pointer-events-none bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl shadow-md p-2.5 text-xs space-y-1 tabular-nums max-w-[235px]"
+                            >
+                              <div className="font-bold text-slate-900 border-b border-slate-100 pb-1">
+                                {d.year}
+                              </div>
+                              <div className="flex justify-between gap-3">
+                                <span className="text-slate-500">הפקדה חודשית:</span>
+                                <span className="font-semibold text-slate-800">{formatILS(d.monthlyAtYearEnd)}</span>
+                              </div>
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="inline-flex items-center gap-1.5 text-slate-500">
+                                  <span className="w-2 h-2 rounded-full bg-slate-400 shrink-0" />
+                                  סך הפקדות:
+                                </span>
+                                <span className="font-semibold text-slate-800">{formatILS(d.deposits)}</span>
+                              </div>
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="inline-flex items-center gap-1.5 text-slate-500">
+                                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                                  רווח נטו:
+                                </span>
+                                <span
+                                  className={`font-semibold ${
+                                    d.actualProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                                  }`}
+                                >
+                                  {formatILS(d.actualProfit, true)}
+                                </span>
+                              </div>
+                              <div className="flex justify-between gap-3 pt-1 border-t border-slate-100">
+                                <span className="font-bold text-slate-900">שווי נטו:</span>
+                                <span className="font-extrabold text-indigo-700">
+                                  {formatILS(d.totalNet)}
+                                </span>
+                              </div>
+                            </div>
+                          );
                         }}
                       />
-                    ))}
-                    <Area
-                      type="monotone"
-                      dataKey="deposits"
-                      stackId="1"
-                      stroke="#64748B"
-                      fill="#CBD5E1"
-                      fillOpacity={0.65}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="profit"
-                      stackId="1"
-                      stroke="#059669"
-                      fill="#10B981"
-                      fillOpacity={0.45}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
+                      {summary.increaseImpact.stepUpYears.map((yr) => (
+                        <ReferenceLine
+                          key={yr}
+                          x={`שנה ${yr}`}
+                          stroke="#4F46E5"
+                          strokeDasharray="3 3"
+                          label={{
+                            value:
+                              summary.increaseImpact.extraDeposited < 0
+                                ? 'שינוי הפקדה'
+                                : 'הגדלת הפקדה',
+                            position: 'insideTopRight',
+                            fill: '#4338CA',
+                            fontSize: 10,
+                          }}
+                        />
+                      ))}
+                      <Area
+                        type="monotone"
+                        dataKey="deposits"
+                        stackId="1"
+                        stroke="#64748B"
+                        fill="#CBD5E1"
+                        fillOpacity={0.65}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="profit"
+                        stackId="1"
+                        stroke="#059669"
+                        fill="#10B981"
+                        fillOpacity={0.45}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
               </div>
             )}
 
             {chartView === 'risk' && (
-              <div className="h-72 sm:h-80 w-full" dir="ltr">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart
-                    data={riskFanData}
-                    margin={{ top: 10, right: 14, left: 6, bottom: 5 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                    <XAxis
-                      dataKey="year"
-                      tick={{ fontSize: 11, fill: '#64748B' }}
-                      axisLine={{ stroke: '#E2E8F0' }}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fontSize: 11, fill: '#64748B' }}
-                      tickFormatter={(v) => formatCompactILS(v)}
-                      width={60}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (!active || !payload?.length) return null;
-                        const d = payload[0].payload;
-                        return (
-                          <div
-                            dir="rtl"
-                            className="bg-white border border-slate-200 rounded-xl shadow-lg p-3 text-xs space-y-1 tabular-nums"
-                          >
-                            <div className="font-bold text-slate-900">{d.year}</div>
-                            <div className="flex justify-between gap-4">
-                              <span className="text-emerald-600">אופטימי:</span>
-                              <span className="font-bold">{formatILS(d.optimistic)}</span>
-                            </div>
-                            <div className="flex justify-between gap-4">
-                              <span className="text-indigo-700">ממוצע:</span>
-                              <span className="font-bold">{formatILS(d.average)}</span>
-                            </div>
-                            <div className="flex justify-between gap-4">
-                              <span className="text-rose-600">פסימי:</span>
-                              <span className="font-bold">{formatILS(d.pessimistic)}</span>
-                            </div>
-                          </div>
-                        );
+              <div className="space-y-3">
+                {(() => {
+                  const inspected =
+                    inspectedYear !== null
+                      ? (riskFanData.find((d) => d.year === inspectedYear) ?? null)
+                      : null;
+                  if (!inspected) {
+                    return (
+                      <ChartScrubBar
+                        hasSelection={false}
+                        onClear={() => setInspectedYear(null)}
+                        hint="גע או גרור על הגרף כדי לבדוק כל שנה"
+                      />
+                    );
+                  }
+                  return (
+                    <ChartScrubBar hasSelection={true} onClear={() => setInspectedYear(null)}>
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-900">{inspected.year}</span>
+                          <span className="text-[11px] font-extrabold text-indigo-700">
+                            ממוצע: {formatILS(inspected.average)}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px]">
+                          <span className="text-emerald-700">
+                            אופטימי: <strong>{formatILS(inspected.optimistic)}</strong>
+                          </span>
+                          <span className="text-rose-600">
+                            פסימי: <strong>{formatILS(inspected.pessimistic)}</strong>
+                          </span>
+                        </div>
+                      </div>
+                    </ChartScrubBar>
+                  );
+                })()}
+                <div className="h-[320px] sm:h-80 w-full" dir="ltr">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart
+                      data={riskFanData}
+                      margin={{ top: 10, right: isMobile ? 6 : 14, left: isMobile ? 0 : 6, bottom: 5 }}
+                      onMouseMove={(state) => {
+                        if (!isMobile) return;
+                        const idx = state?.activeTooltipIndex;
+                        if (typeof idx === 'number' && riskFanData[idx]) {
+                          setInspectedYear(riskFanData[idx].year);
+                        }
                       }}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="optimistic"
-                      stroke="#10B981"
-                      strokeWidth={2}
-                      strokeDasharray="5 4"
-                      dot={false}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="average"
-                      stroke="#4F46E5"
-                      strokeWidth={2.75}
-                      dot={false}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="pessimistic"
-                      stroke="#F43F5E"
-                      strokeWidth={2}
-                      strokeDasharray="5 4"
-                      dot={false}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
+                      onClick={(state) => {
+                        if (!isMobile) return;
+                        const idx = state?.activeTooltipIndex;
+                        if (typeof idx === 'number' && riskFanData[idx]) {
+                          setInspectedYear(riskFanData[idx].year);
+                        }
+                      }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                      <XAxis
+                        dataKey="year"
+                        tick={{ fontSize: 11, fill: '#64748B' }}
+                        axisLine={{ stroke: '#E2E8F0' }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fontSize: 11, fill: '#64748B' }}
+                        tickFormatter={(v) => formatCompactILS(v)}
+                        width={isMobile ? 48 : 58}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        allowEscapeViewBox={{ x: false, y: false }}
+                        offset={20}
+                        wrapperStyle={{ pointerEvents: 'none', zIndex: 30 }}
+                        content={({ active, payload }) => {
+                          if (isMobile || !active || !payload?.length) return null;
+                          const d = payload[0].payload;
+                          return (
+                            <div
+                              dir="rtl"
+                              className="pointer-events-none bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl shadow-md p-2.5 text-xs space-y-1 tabular-nums max-w-[225px]"
+                            >
+                              <div className="font-bold text-slate-900">{d.year}</div>
+                              <div className="flex justify-between gap-3">
+                                <span className="text-emerald-600">אופטימי:</span>
+                                <span className="font-bold">{formatILS(d.optimistic)}</span>
+                              </div>
+                              <div className="flex justify-between gap-3">
+                                <span className="text-indigo-700">ממוצע:</span>
+                                <span className="font-bold">{formatILS(d.average)}</span>
+                              </div>
+                              <div className="flex justify-between gap-3">
+                                <span className="text-rose-600">פסימי:</span>
+                                <span className="font-bold">{formatILS(d.pessimistic)}</span>
+                              </div>
+                            </div>
+                          );
+                        }}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="optimistic"
+                        stroke="#10B981"
+                        strokeWidth={2}
+                        strokeDasharray="5 4"
+                        dot={false}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="average"
+                        stroke="#4F46E5"
+                        strokeWidth={2.75}
+                        dot={false}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="pessimistic"
+                        stroke="#F43F5E"
+                        strokeWidth={2}
+                        strokeDasharray="5 4"
+                        dot={false}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
               </div>
             )}
 
