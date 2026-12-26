@@ -11,15 +11,17 @@ import {
   DEFAULT_GLOBAL_SETTINGS,
   DEFAULT_INVESTMENT_INPUTS,
   DEFAULT_REAL_ESTATE_INPUTS,
+  DEFAULT_SIMULATOR_STATE,
   GapFundingMode,
   GlobalSimulationSettings,
   GraceMode,
   RISK_PROFILES,
   TaxTrack,
 } from '../../types/simulator';
-import { deflateToToday } from '../formatters';
+import { deflateToToday, formatCompactILS, formatILS } from '../formatters';
 import {
   calcSpitzerPMT,
+  calculateAnnualizedIRR,
   calculateHoldVsSell,
   calculateRealEstate,
   simulateRealEstate,
@@ -32,7 +34,9 @@ import {
 import {
   calculateComparison,
   extractRealEstateOutOfPocketSeries,
+  findBreakEvenStockReturn,
 } from '../comparisonEngine';
+import { buildSimulationWorkbook } from '../exportExcel';
 
 describe('4-Agent Financial Math, Tax & SSOT Audit Suite', () => {
   // =========================================================================
@@ -788,6 +792,301 @@ describe('4-Agent Financial Math, Tax & SSOT Audit Suite', () => {
         Math.abs(reAtFlip.netProfit - taxableComp.capitalMarketNetProfit)
       ).toBeLessThanOrEqual(50);
     });
+
+    it('Zero-Tolerance QA2 regressions: HoldVsSell 30y/depletion/Row0 Real/crossover/payoff, equity monotonicity, IRR wipeouts, DTI, ROI & formatters', () => {
+      // 1. Equity monotonicity: raising initialEquity never creates a -108K totalYears cliff
+      const salePrices = [300_000, 900_000, 1_800_000, 1_827_320, 2_000_000].map(
+        (eq) =>
+          calculateRealEstate({
+            ...DEFAULT_REAL_ESTATE_INPUTS,
+            initialEquity: eq,
+            mortgageAmount: Math.max(0, 1_800_000 - eq),
+          }).expectedSalePrice
+      );
+      for (const sp of salePrices) {
+        expect(sp).toBeCloseTo(salePrices[0], 2);
+      }
+
+      // 2. calculateAnnualizedIRR handles total wipeout (-100%), -99% loss, and +72,800% short gain ((sqrt(3)^12 - 1) * 100)
+      expect(calculateAnnualizedIRR([-100_000, 0, 0, 0])).toBe(-100);
+      expect(calculateAnnualizedIRR([-100, ...new Array(11).fill(0), 1])).toBeCloseTo(-99.0, 1);
+      expect(calculateAnnualizedIRR([-100, 0, 300])).toBeCloseTo(72_800, 0);
+
+      // 3. HoldVsSell default 30y exactness & portfolio depletion (no phantom +1.97M ILS)
+      const reDef = calculateRealEstate(DEFAULT_REAL_ESTATE_INPUTS, DEFAULT_GLOBAL_SETTINGS);
+      const holdDef = calculateHoldVsSell(
+        DEFAULT_REAL_ESTATE_INPUTS,
+        reDef,
+        DEFAULT_INVESTMENT_INPUTS,
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      expect(holdDef.rows[0].totalYearsFromStart).toBeCloseTo(reDef.totalYears, 8);
+      expect(
+        deflateToToday(
+          holdDef.rows[0].cumulativeHoldNetProfit,
+          holdDef.rows[0].totalYearsFromStart,
+          DEFAULT_INVESTMENT_INPUTS.annualInflation,
+          true
+        )
+      ).toBeCloseTo(reDef.netProfitReal, 2);
+
+      // Depletion case: low sale proceeds + high growing rent + 3.3% Money Market -> must stay bounded
+      const depReIn = {
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        marketValue: 1_500_000,
+        annualAppreciation: 0,
+        expectedRent: 9_000,
+        holdRentGrowthRate: 4.0,
+      };
+      const depRe = calculateRealEstate(depReIn, DEFAULT_GLOBAL_SETTINGS);
+      const depInvIn = { ...DEFAULT_INVESTMENT_INPUTS, expectedAnnualReturn: 3.3 };
+      const depHold = calculateHoldVsSell(depReIn, depRe, depInvIn, DEFAULT_GLOBAL_SETTINGS);
+      expect(depHold.rows[4].sellAndInvestNetProfit).toBeLessThan(100_000);
+
+      // 4. HoldVsSell Year 1 crossover when rent covers mortgage from Month 1
+      const highRentIn = { ...DEFAULT_REAL_ESTATE_INPUTS, expectedRent: 9_500 };
+      const highRentHold = calculateHoldVsSell(
+        highRentIn,
+        calculateRealEstate(highRentIn, DEFAULT_GLOBAL_SETTINGS),
+        DEFAULT_INVESTMENT_INPUTS,
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      expect(highRentHold.cashFlowCrossoverYearsFromHandover).toBe(1);
+      expect(highRentHold.cashFlowCrossoverYear).toBe(2029);
+
+      // 5. HoldVsSell table vs chart parity when manual rentalMonths = 150 (12.5y > 10y)
+      const longReIn = {
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        autoLegalSaleRule: false,
+        rentalMonths: 150,
+      };
+      const longRe = calculateRealEstate(longReIn, DEFAULT_GLOBAL_SETTINGS);
+      const longHold = calculateHoldVsSell(
+        longReIn,
+        longRe,
+        DEFAULT_INVESTMENT_INPUTS,
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      const y10Row = longHold.rows.find((r) => r.key === 'y10')!;
+      expect(y10Row.sellAndInvestNetProfit).toBeCloseTo(y10Row.cumulativeHoldNetProfit, 2);
+
+      // 6. HoldVsSell payoff-month insurance timing parity (loanTermYears = 5, rentalMonths = 36)
+      const shortLoanIn = {
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        loanTermYears: 5,
+        autoLegalSaleRule: false,
+        rentalMonths: 36,
+      };
+      const shortLoanRe = calculateRealEstate(shortLoanIn, DEFAULT_GLOBAL_SETTINGS);
+      const shortLoanHold = calculateHoldVsSell(
+        shortLoanIn,
+        shortLoanRe,
+        DEFAULT_INVESTMENT_INPUTS,
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      expect(shortLoanHold.chartPoints[2].holdNetWealth).toBe(Math.round(shortLoanRe.netProfit));
+
+      // 7. Zero-income DTI = 100% & 'red', cushion near 100% cash, non-round contractPrice, even 0+0 months
+      const zeroInc = calculateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        netIncome: 0,
+        bankRecognizedIncome: 0,
+      });
+      expect(zeroInc.dtiPercent).toBe(100);
+      expect(zeroInc.actualDtiPercent).toBe(100);
+      expect(zeroInc.dtiStatus).toBe('red');
+
+      const cashCushionExcess = calculateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        initialEquity: 2_000_000,
+        cashCushion: 50_000,
+      });
+      expect(cashCushionExcess.cushionMonthlyPaymentDelta).toBe(0);
+
+      const nonRoundPrice = calculateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        contractPrice: 1_800_003,
+      });
+      const msSum = nonRoundPrice.computedMilestones.reduce((s, m) => s + m.totalAmount, 0);
+      expect(msSum).toBe(1_800_003);
+
+      const evenZero = calculateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        scheduleMode: 'even',
+        constructionMonths: 0,
+        autoLegalSaleRule: false,
+        rentalMonths: 0,
+      });
+      expect(evenZero.rows.length).toBe(0);
+      expect(evenZero.totalMonths).toBe(0);
+
+      // 8. Positive-cashflow totalRoiPercent stability (no 3,179% blowup)
+      const highSurplusRoi = calculateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        initialEquity: 1_000_000,
+        expectedRent: 12_000,
+        autoLegalSaleRule: false,
+        rentalMonths: 180,
+      });
+      expect(highSurplusRoi.totalRoiPercent).toBeLessThan(300);
+      expect(highSurplusRoi.totalRoiPercent).toBeGreaterThan(50);
+
+      // 9. Formatter safety guards
+      expect(formatILS(Number.NaN)).toBe('—');
+      expect(formatCompactILS(999_500)).toBe('1.00M ₪');
+      expect(Number.isFinite(deflateToToday(100_000, 6, -150, true))).toBe(true);
+    });
+
+    it('Zero-Tolerance QA3 regressions: construction unpaid balance timeline, grossed-up Mirror OOP parity, drag/CAGR/deflation & ExcelJS SSOT', () => {
+      // 1. Tab 3 construction interim timeline includes unpaidContractBalance (Month 1 ~368K, NOT +1.56M)
+      const defRe = calculateRealEstate(DEFAULT_REAL_ESTATE_INPUTS, DEFAULT_GLOBAL_SETTINGS);
+      const defInv = calculateCapitalMarket(DEFAULT_INVESTMENT_INPUTS, DEFAULT_GLOBAL_SETTINGS);
+      const defComp = calculateComparison(
+        defRe,
+        defInv,
+        DEFAULT_REAL_ESTATE_INPUTS,
+        DEFAULT_INVESTMENT_INPUTS,
+        'mirror',
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      expect(defComp.timeline[0].realEstateNetProfit).toBeLessThan(500_000);
+      expect(defComp.timeline[0].realEstateNetProfit).toBeGreaterThan(250_000);
+
+      // 2. Mirror Mode OOP parity within ±1 ILS across positive rent surplus + taxes + trading fees
+      const surplusCases = [
+        { initialEquity: 1_900_000, mortgageAmount: 0, expectedRent: 7_000, taxTrack: 'real25' as TaxTrack, tradingFee: 0 },
+        { initialEquity: 1_400_000, mortgageAmount: 400_000, expectedRent: 9_000, taxTrack: 'real25' as TaxTrack, tradingFee: 0.2 },
+        { initialEquity: 1_400_000, mortgageAmount: 400_000, expectedRent: 9_000, taxTrack: 'nominal15' as TaxTrack, tradingFee: 0.1 },
+        { initialEquity: 300_000, mortgageAmount: 1_500_000, expectedRent: 10_000, taxTrack: 'real25' as TaxTrack, tradingFee: 0 },
+      ];
+      for (const sc of surplusCases) {
+        const rIn = {
+          ...DEFAULT_REAL_ESTATE_INPUTS,
+          initialEquity: sc.initialEquity,
+          mortgageAmount: sc.mortgageAmount,
+          expectedRent: sc.expectedRent,
+        };
+        const iIn = {
+          ...DEFAULT_INVESTMENT_INPUTS,
+          taxTrack: sc.taxTrack,
+          tradingFeePercent: sc.tradingFee,
+        };
+        const rRes = calculateRealEstate(rIn, DEFAULT_GLOBAL_SETTINGS);
+        const iRes = calculateCapitalMarket(iIn, DEFAULT_GLOBAL_SETTINGS);
+        const cRes = calculateComparison(rRes, iRes, rIn, iIn, 'mirror', DEFAULT_GLOBAL_SETTINGS);
+        expect(Math.abs(cRes.capitalMarketOutOfPocket - cRes.realEstateOutOfPocket)).toBeLessThanOrEqual(1);
+      }
+
+      // 3. capitalMarketTradingFees equals tradingFeeDrag in Custom & Mirror modes
+      const tradeInvIn = {
+        ...DEFAULT_INVESTMENT_INPUTS,
+        horizonYears: 15,
+        annualManagementFee: 0.6,
+        tradingFeePercent: 0.5,
+      };
+      const tradeInv = calculateCapitalMarket(tradeInvIn, DEFAULT_GLOBAL_SETTINGS);
+      const tradeComp = calculateComparison(
+        defRe,
+        tradeInv,
+        DEFAULT_REAL_ESTATE_INPUTS,
+        tradeInvIn,
+        'custom',
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      expect(tradeComp.capitalMarketTradingFees).toBeCloseTo(tradeInv.tradingFeeDrag, 2);
+      expect(
+        tradeComp.capitalMarketManagementFeeDrag +
+          tradeComp.capitalMarketTradingFees +
+          tradeComp.capitalMarketTax
+      ).toBeCloseTo(tradeComp.capitalMarketTotalDeductions, 1);
+
+      // 4. annualizedNetCagr reflects true flow-weighted IRR & -100% wipeout
+      expect(defInv.annualizedNetCagr).toBeGreaterThan(7.0);
+      expect(defInv.annualizedNetCagr).toBeLessThan(8.0);
+      const wipedOutInv = calculateCapitalMarket({
+        ...DEFAULT_INVESTMENT_INPUTS,
+        annualManagementFee: 100,
+      });
+      expect(wipedOutInv.annualizedNetCagr).toBe(-100);
+
+      // 5. findBreakEvenStockReturn returns null on all-zero deposits
+      expect(findBreakEvenStockReturn([0, 0, 0], 0, DEFAULT_INVESTMENT_INPUTS, 2.5)).toBeNull();
+
+      // 6. flipSalePriceDropPercentReal accurate under -2% deflation
+      const negInfSettings: GlobalSimulationSettings = { showRealValues: true, annualInflation: -2 };
+      const negInvIn = { ...DEFAULT_INVESTMENT_INPUTS, horizonYears: 15, annualInflation: -2, showRealValues: true };
+      const negRe = calculateRealEstate(DEFAULT_REAL_ESTATE_INPUTS, negInfSettings);
+      const negInv = calculateCapitalMarket(negInvIn, negInfSettings);
+      const negComp = calculateComparison(
+        negRe,
+        negInv,
+        DEFAULT_REAL_ESTATE_INPUTS,
+        negInvIn,
+        'custom',
+        negInfSettings
+      );
+      const reAtNegFlip = calculateRealEstate(
+        {
+          ...DEFAULT_REAL_ESTATE_INPUTS,
+          marketValue: DEFAULT_REAL_ESTATE_INPUTS.marketValue * (1 - negComp.flipSalePriceDropPercentReal / 100),
+        },
+        negInfSettings
+      );
+      expect(Math.abs(reAtNegFlip.netProfitReal - negInv.netProfitReal)).toBeLessThanOrEqual(50);
+
+      // 7. Programmatic ExcelJS Export Audit (Nominal & Real SSOT parity)
+      for (const showReal of [false, true]) {
+        const gs: GlobalSimulationSettings = {
+          showRealValues: showReal,
+          annualInflation: DEFAULT_INVESTMENT_INPUTS.annualInflation,
+        };
+        const st = {
+          ...DEFAULT_SIMULATOR_STATE,
+          showRealValues: showReal,
+          investment: { ...DEFAULT_INVESTMENT_INPUTS, showRealValues: showReal },
+        };
+        const reS = calculateRealEstate(st.realEstate, gs);
+        const invS = calculateCapitalMarket(st.investment, gs);
+        const holdS = calculateHoldVsSell(st.realEstate, reS, st.investment, gs);
+        const compS = calculateComparison(reS, invS, st.realEstate, st.investment, st.comparisonMode, gs);
+        const wb = buildSimulationWorkbook(st, reS, invS, compS, holdS, 'בדיקת אקסל');
+
+        const ws1 = wb.getWorksheet('סיכום והשוואה')!;
+        const ws2 = wb.getWorksheet('נדלן ומשכנתא - תזרים חודשי')!;
+        const ws4 = wb.getWorksheet('השוואה ראש בראש')!;
+
+        // Sheet 1 Row 5 = Net Profit KPI (Rows 1-2 banner, Row 3 blank, Row 4 table header)
+        const netRow = ws1.getRow(5);
+        const expectedRe = Math.round(showReal ? reS.netProfitReal : reS.netProfit);
+        const expectedCm = Math.round(
+          showReal ? compS.capitalMarketNetProfitReal : compS.capitalMarketNetProfit
+        );
+        expect(netRow.getCell(2).value).toBe(expectedRe);
+        expect(netRow.getCell(3).value).toBe(expectedCm);
+
+        // Sheet 2 Milestone 2.2.2 (index 1 after header) must equal 234,000 in both total & equity+gap
+        const msHeaderIdx = ws2
+          .getColumn(1)
+          .values.findIndex((v) => v === 'סעיף חוזה');
+        expect(msHeaderIdx).toBeGreaterThan(0);
+        const m2Row = ws2.getRow(msHeaderIdx + 2);
+        expect(m2Row.getCell(4).value).toBe(234_000);
+        expect(m2Row.getCell(5).value).toBe(234_000); // equityPortion + gapPortion
+
+        // Sheet 2 Hold-vs-Sell Row 0 must equal Sheet 1 Net Profit (0 ILS Real drift!)
+        const holdHeaderIdx = ws2
+          .getColumn(1)
+          .values.findIndex((v) => v === 'אופק החזקה');
+        const holdRow0 = ws2.getRow(holdHeaderIdx + 1);
+        expect(holdRow0.getCell(7).value).toBe(expectedRe);
+
+        // Sheet 4 timeline last row must equal Sheet 1 Net Profit on both sides
+        const lastTimelineRow = ws4.getRow(ws4.rowCount);
+        expect(lastTimelineRow.getCell(3).value).toBe(expectedRe);
+        expect(lastTimelineRow.getCell(4).value).toBe(expectedCm);
+      }
+    });
   });
 });
+
 

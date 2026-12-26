@@ -67,9 +67,12 @@ export const App: React.FC = () => {
     scenarios,
     activeScenarioName,
     syncStatus,
+    syncError,
     pendingLocalMigration,
     migrateLocalToCloud,
     dismissLocalMigration,
+    retryCloudSync,
+    flushPendingCloudSave,
     updateRealEstate,
     updateInvestment,
     setComparisonMode,
@@ -82,6 +85,11 @@ export const App: React.FC = () => {
     user,
     onNotify: showToast,
   });
+
+  const handleSignOutWithFlush = useCallback(async () => {
+    await flushPendingCloudSave();
+    await signOut();
+  }, [flushPendingCloudSave, signOut]);
 
   const handleExportExcel = async () => {
     setIsExportingExcel(true);
@@ -159,21 +167,9 @@ export const App: React.FC = () => {
         annualInflation={state.investment.annualInflation}
         scenarios={scenarios}
         activeScenarioName={activeScenarioName}
-        onSaveScenario={(name) => {
-          saveScenario(name);
-          showToast(
-            'success',
-            user ? `התרחיש "${name}" נשמר בחשבון שלך` : `התרחיש "${name}" נשמר בהצלחה`
-          );
-        }}
-        onLoadScenario={(id) => {
-          loadScenario(id);
-          showToast('success', 'התרחיש נטען בהצלחה');
-        }}
-        onDeleteScenario={(id) => {
-          deleteScenario(id);
-          showToast('success', 'התרחיש נמחק');
-        }}
+        onSaveScenario={saveScenario}
+        onLoadScenario={loadScenario}
+        onDeleteScenario={deleteScenario}
         onReset={() => {
           resetToDefaults();
           showToast('success', 'כל הנתונים אופסו לברירת המחדל');
@@ -188,8 +184,10 @@ export const App: React.FC = () => {
         isSigningIn={isSigningIn}
         isFirebaseConfigured={isFirebaseConfigured}
         syncStatus={syncStatus}
+        syncError={syncError}
+        onRetrySync={retryCloudSync}
         onSignInGoogle={signInWithGoogle}
-        onSignOut={signOut}
+        onSignOut={handleSignOutWithFlush}
       />
 
       <main className="no-print flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-6 pb-24 lg:pb-8">

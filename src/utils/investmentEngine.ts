@@ -11,6 +11,7 @@ import {
   InvestmentYearRow,
   TaxTrack,
 } from '../types/simulator';
+import { calculateAnnualizedIRR } from './irr';
 
 export interface CustomTaxConfig {
   enabled: boolean;
@@ -227,28 +228,39 @@ export function simulateCashFlowPortfolio(
       realizedFlowForIrr = -flow;
     } else if (flow < 0) {
       const desiredWithdrawal = -flow;
-      const grossWithdrawal = Math.min(balance, desiredWithdrawal);
-      if (grossWithdrawal > 0.0001 && balance > 0.0001) {
-        const proportion = Math.min(1, grossWithdrawal / balance);
-        const basisPortionNominal = nominalBasisRemaining * proportion;
-        const basisPortionIndexed = indexedCostBasis * proportion;
-        const sellFeeW = grossWithdrawal * tradeRate;
-        const proceedsW = Math.max(0, grossWithdrawal - sellFeeW);
-        const taxW = computeIsraeliCapitalGainsTax(
-          proceedsW,
-          basisPortionNominal,
-          basisPortionIndexed,
+      if (desiredWithdrawal > 0.0001 && balance > 0.0001) {
+        const fullProceeds = Math.max(0, balance * (1 - tradeRate));
+        const fullTax = computeIsraeliCapitalGainsTax(
+          fullProceeds,
+          nominalBasisRemaining,
+          indexedCostBasis,
           taxTrack,
           customTax
         );
-        const netWithdrawnCash = Math.max(0, proceedsW - taxW);
-        balance = Math.max(0, balance - grossWithdrawal);
-        nominalBasisRemaining = Math.max(0, nominalBasisRemaining - basisPortionNominal);
-        indexedCostBasis = Math.max(0, indexedCostBasis - basisPortionIndexed);
-        buyTradingFeesPaid += sellFeeW;
-        withdrawalTaxPaid += taxW;
-        totalWithdrawals += netWithdrawnCash;
-        realizedFlowForIrr = netWithdrawnCash;
+        const fullNetLiquidation = Math.max(0, fullProceeds - fullTax);
+        if (fullNetLiquidation > 0.0001) {
+          const proportion = Math.min(1, desiredWithdrawal / fullNetLiquidation);
+          const grossWithdrawal = balance * proportion;
+          const basisPortionNominal = nominalBasisRemaining * proportion;
+          const basisPortionIndexed = indexedCostBasis * proportion;
+          const sellFeeW = grossWithdrawal * tradeRate;
+          const proceedsW = Math.max(0, grossWithdrawal - sellFeeW);
+          const taxW = computeIsraeliCapitalGainsTax(
+            proceedsW,
+            basisPortionNominal,
+            basisPortionIndexed,
+            taxTrack,
+            customTax
+          );
+          const netWithdrawnCash = Math.max(0, proceedsW - taxW);
+          balance = Math.max(0, balance - grossWithdrawal);
+          nominalBasisRemaining = Math.max(0, nominalBasisRemaining - basisPortionNominal);
+          indexedCostBasis = Math.max(0, indexedCostBasis - basisPortionIndexed);
+          buyTradingFeesPaid += sellFeeW;
+          withdrawalTaxPaid += taxW;
+          totalWithdrawals += netWithdrawnCash;
+          realizedFlowForIrr = netWithdrawnCash;
+        }
       }
     }
 
@@ -502,9 +514,13 @@ export function calculateCapitalMarket(
       ? Math.max(0, (netProfitNominal / base.netFinalBalanceNominal) * 100)
       : 0;
 
+  const cagrFlows = deposits.map((d) => -d);
+  cagrFlows[cagrFlows.length - 1] += base.netFinalBalanceNominal;
   const annualizedNetCagr =
-    base.totalDeposited > 0 && base.netFinalBalanceNominal > 0
-      ? (Math.pow(base.netFinalBalanceNominal / base.totalDeposited, 1 / horizonYears) - 1) * 100
+    base.totalDeposited > 0
+      ? base.netFinalBalanceNominal <= 0
+        ? -100
+        : calculateAnnualizedIRR(cagrFlows)
       : 0;
 
   const hishtalmutShortHorizonWarning =

@@ -52,11 +52,15 @@ export function formatDateISODotted(dateISO: string): string {
   return `${d}.${m}.${y}`;
 }
 
-export function daysBetweenISO(fromISO: string, toISO: string): number {
+export function signedDaysBetweenISO(fromISO: string, toISO: string): number {
   const a = new Date(`${fromISO}T00:00:00Z`).getTime();
   const b = new Date(`${toISO}T00:00:00Z`).getTime();
   if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
-  return Math.max(0, (b - a) / (1000 * 60 * 60 * 24));
+  return (b - a) / (1000 * 60 * 60 * 24);
+}
+
+export function daysBetweenISO(fromISO: string, toISO: string): number {
+  return Math.max(0, signedDaysBetweenISO(fromISO, toISO));
 }
 
 export function addDaysISO(dateISO: string, days: number): string {
@@ -92,6 +96,7 @@ export function formatHebrewMonthYear(ym: string, shortYear = true): string {
 }
 
 export function formatILS(value: number, showSign = false): string {
+  if (!Number.isFinite(value)) return '—';
   const rounded = Math.round(value);
   const absFormatted = currencyFormatter.format(Math.abs(rounded));
   if (rounded < 0) {
@@ -104,9 +109,10 @@ export function formatILS(value: number, showSign = false): string {
 }
 
 export function formatCompactILS(value: number): string {
+  if (!Number.isFinite(value)) return '—';
   const abs = Math.abs(value);
   const sign = value < 0 ? '-' : '';
-  if (abs >= 1_000_000) {
+  if (abs >= 999_500) {
     return `${sign}${(abs / 1_000_000).toFixed(2)}M ₪`;
   }
   if (abs >= 1_000) {
@@ -116,6 +122,7 @@ export function formatCompactILS(value: number): string {
 }
 
 export function formatNumber(value: number): string {
+  if (!Number.isFinite(value)) return '—';
   return numberFormatter.format(Math.round(value));
 }
 
@@ -149,7 +156,11 @@ export function deflateToToday(
   annualInflationPercent: number,
   enabled: boolean
 ): number {
+  if (!Number.isFinite(amount)) return 0;
   if (!enabled || elapsedYears <= 0 || annualInflationPercent === 0) return amount;
-  const factor = Math.pow(1 + annualInflationPercent / 100, elapsedYears);
-  return factor > 0 ? amount / factor : amount;
+  const safeInf = Math.max(-99.99, annualInflationPercent);
+  const base = 1 + safeInf / 100;
+  if (base <= 0) return amount;
+  const factor = Math.pow(base, elapsedYears);
+  return Number.isFinite(factor) && factor > 0 ? amount / factor : amount;
 }

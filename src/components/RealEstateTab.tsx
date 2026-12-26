@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -76,6 +76,12 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
   const [customCushionMode, setCustomCushionMode] = useState(
     inputs.cashCushion !== 0 && inputs.cashCushion !== 30_000 && inputs.cashCushion !== 40_000
   );
+
+  useEffect(() => {
+    setCustomCushionMode(
+      inputs.cashCushion !== 0 && inputs.cashCushion !== 30_000 && inputs.cashCushion !== 40_000
+    );
+  }, [inputs.cashCushion]);
 
   const defl = (val: number, years = summary.totalYears) =>
     deflateToToday(val, years, invInputs.annualInflation, showRealValues);
@@ -296,7 +302,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
   const reDeductionLines: DeductionReceiptLine[] = [
     {
       label: 'מס רכישה (2026)',
-      amount: d.purchaseTax,
+      amount: defl(d.purchaseTax),
       sublabel: inputs.purchaseTaxAuto
         ? inputs.isSingleHome
           ? 'דירה יחידה — פטור עד 1,978,745 ₪'
@@ -305,56 +311,56 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
     },
     {
       label: 'עו"ד קונה + עו"ד קבלן',
-      amount: d.buyerLawyerCost + d.contractorLawyerCost,
-      sublabel: `קונה ${formatILS(d.buyerLawyerCost)} + קבלן ${formatILS(d.contractorLawyerCost)}`,
+      amount: defl(d.buyerLawyerCost + d.contractorLawyerCost),
+      sublabel: `קונה ${formatILS(defl(d.buyerLawyerCost))} + קבלן ${formatILS(defl(d.contractorLawyerCost))}`,
     },
     {
       label: 'יועץ משכנתאות, שמאי, נוטריון ורישום',
-      amount: d.mortgageAdvisorCost + d.bankAppraisalNotaryCost,
-      sublabel: `יועץ ${formatILS(d.mortgageAdvisorCost)} + בנק/שמאי/טאבו ${formatILS(d.bankAppraisalNotaryCost)}`,
+      amount: defl(d.mortgageAdvisorCost + d.bankAppraisalNotaryCost),
+      sublabel: `יועץ ${formatILS(defl(d.mortgageAdvisorCost))} + בנק/שמאי/טאבו ${formatILS(defl(d.bankAppraisalNotaryCost))}`,
     },
     {
       label: 'תשתיות ומונים + בדק בית לפני מסירה',
-      amount: d.utilitiesConnectionCost + d.homeInspectionCost,
-      sublabel: `תשתיות ${formatILS(d.utilitiesConnectionCost)} + בדק בית ${formatILS(d.homeInspectionCost)}`,
+      amount: defl(d.utilitiesConnectionCost + d.homeInspectionCost),
+      sublabel: `תשתיות ${formatILS(defl(d.utilitiesConnectionCost))} + בדק בית ${formatILS(defl(d.homeInspectionCost))}`,
     },
     {
       label: 'אבזור בסיסי להשכרה (מזגנים, רשתות, תאורה, מקלחונים)',
-      amount: d.rentalFitOutCost,
+      amount: defl(d.rentalFitOutCost),
     },
     {
       label: 'מדד תשומות הבנייה',
-      amount: d.madadCost,
+      amount: defl(d.madadCost),
       sublabel: inputs.autoCalculateMadad
         ? `0% על 20% הראשונים • 50% על 80% הנותרים`
         : 'עריכה ידנית',
     },
     {
       label: 'ריביות בנייה ומשכנתא + ביטוחי חיים ומבנה',
-      amount: d.totalMortgageInterest + d.totalMortgageInsurance,
-      sublabel: `ריבית בנייה ${formatILS(d.totalConstructionInterest)} • ריבית השכרה ${formatILS(d.totalRentalMortgageInterest)} • ביטוחים ${formatILS(d.totalMortgageInsurance)}`,
+      amount: defl(d.totalMortgageInterest + d.totalMortgageInsurance),
+      sublabel: `ריבית בנייה ${formatILS(defl(d.totalConstructionInterest))} • ריבית השכרה ${formatILS(defl(d.totalRentalMortgageInterest))} • ביטוחים ${formatILS(defl(d.totalMortgageInsurance))}`,
     },
     ...(d.totalGapLoanInterest > 0
       ? [
           {
             label: 'ריבית הלוואת גישור (פער 45 יום)',
-            amount: d.totalGapLoanInterest,
+            amount: defl(d.totalGapLoanInterest),
           },
         ]
       : []),
     {
       label: 'בלת"מ/תחזוקה ומס שכירות',
-      amount: d.totalRentalVacancyAndMaintenance + d.totalRentalIncomeTax,
-      sublabel: `בלת"מ/אכלוס ${formatILS(d.totalRentalVacancyAndMaintenance)} + מס שכירות ${formatILS(d.totalRentalIncomeTax)}`,
+      amount: defl(d.totalRentalVacancyAndMaintenance + d.totalRentalIncomeTax),
+      sublabel: `בלת"מ/אכלוס ${formatILS(defl(d.totalRentalVacancyAndMaintenance))} + מס שכירות ${formatILS(defl(d.totalRentalIncomeTax))}`,
     },
     {
       label: 'עלויות מכירה ומס שבח',
-      amount: d.sellingCosts + d.capitalGainsTax,
-      sublabel: `מכירה ${formatILS(d.sellingCosts)} + מס שבח ${formatILS(d.capitalGainsTax)}`,
+      amount: defl(d.sellingCosts + d.capitalGainsTax),
+      sublabel: `מכירה ${formatILS(defl(d.sellingCosts))} + מס שבח ${formatILS(defl(d.capitalGainsTax))}`,
     },
     {
-      label: 'סה"כ הוצאות, ריביות ומיסים שנוכו',
-      amount: d.totalAllExpensesAndTaxes,
+      label: `סה"כ הוצאות, ריביות ומיסים שנוכו${showRealValues ? ' (ריאלי 2026)' : ''}`,
+      amount: defl(d.totalAllExpensesAndTaxes),
       emphasis: 'total',
     },
   ];
@@ -498,9 +504,13 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                           max={12}
                           step={0.25}
                           value={inputs.gapLoanInterestRate}
-                          onChange={(e) =>
-                            update('gapLoanInterestRate', Math.max(0, Number(e.target.value) || 0))
-                          }
+                          onChange={(e) => {
+                            const parsed = Number(e.target.value);
+                            const safe = Number.isFinite(parsed)
+                              ? Math.min(30, Math.max(0, parsed))
+                              : 0;
+                            update('gapLoanInterestRate', safe);
+                          }}
                           className="w-full text-xs font-bold px-2 py-1 border border-slate-200 rounded-lg bg-white text-left"
                         />
                       </div>
@@ -545,9 +555,16 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
 
             {/* Simplified 2-Option Grace Mode Selector (Partial Grace vs No Grace) */}
             <div className="space-y-1.5">
-              <label className="text-[13px] sm:text-sm font-medium text-slate-700 block">
-                מסלול גרייס בזמן הבנייה
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[13px] sm:text-sm font-medium text-slate-700 block">
+                  מסלול גרייס בזמן הבנייה
+                </label>
+                {inputs.graceMode === 'full' && (
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                    גרייס מלא (תרחיש שמור)
+                  </span>
+                )}
+              </div>
               <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
                 {(
                   [
@@ -560,7 +577,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     type="button"
                     onClick={() => update('graceMode', g.id)}
                     className={`py-2 px-2 text-xs font-semibold rounded-lg transition-all ${
-                      (inputs.graceMode === 'full' ? 'partial' : inputs.graceMode) === g.id
+                      inputs.graceMode === g.id
                         ? 'bg-white text-indigo-700 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
@@ -751,11 +768,13 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                           max={100}
                           step={1}
                           value={ms.percentage}
-                          onChange={(e) =>
-                            updateMilestone(ms.id, {
-                              percentage: Math.max(0, Number(e.target.value) || 0),
-                            })
-                          }
+                          onChange={(e) => {
+                            const parsed = Number(e.target.value);
+                            const safe = Number.isFinite(parsed)
+                              ? Math.min(100, Math.max(0, parsed))
+                              : 0;
+                            updateMilestone(ms.id, { percentage: safe });
+                          }}
                           className="w-full border border-slate-200 rounded-lg px-1.5 py-1 text-[11px] text-left tabular-nums"
                         />
                         <span className="text-slate-400">%</span>
@@ -2093,7 +2112,11 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                               : '—'}
                           </td>
                           <td className="py-2 px-2 text-amber-700 font-medium">
-                            {row.madadCost > 0 ? formatILS(row.madadCost) : 'פטור'}
+                            {!inputs.autoCalculateMadad
+                              ? 'ידני'
+                              : row.madadCost > 0
+                                ? formatILS(row.madadCost)
+                                : 'פטור'}
                           </td>
                         </tr>
                       );

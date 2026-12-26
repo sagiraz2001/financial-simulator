@@ -151,29 +151,37 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
         ? '15% נומינלי'
         : 'פטור ממס';
 
+  const rawMgmtDisp = Math.round(deflEnd(summary.managementFeeDrag));
+  const rawTradingDisp = summary.tradingFeesPaid > 0 ? Math.round(deflEnd(summary.tradingFeeDrag)) : 0;
+  const rawTaxDisp = Math.round(deflEnd(summary.estimatedTaxAtExit));
+  const totalFeeAndTaxRounded = Math.round(deflEnd(summary.deductions.totalFeeAndTaxDeductions));
+  const feeRoundingDelta = totalFeeAndTaxRounded - (rawMgmtDisp + rawTradingDisp + rawTaxDisp);
+  const mgmtDisp =
+    Math.abs(feeRoundingDelta) <= 2 ? Math.max(0, rawMgmtDisp + feeRoundingDelta) : rawMgmtDisp;
+
   const deductionLines: DeductionReceiptLine[] = [
     {
       label: `דמי ניהול מצבירה (${inputs.annualManagementFee}% לשנה)`,
-      amount: deflEnd(summary.managementFeeDrag),
+      amount: mgmtDisp,
       sublabel: `עלות מצטברת מול 0% ד"נ • ישיר ${formatILS(deflEnd(summary.managementFeesPaid))}`,
     },
     ...(summary.tradingFeesPaid > 0
       ? [
           {
             label: `עמלות קנייה/מכירה (${inputs.tradingFeePercent || 0}%)`,
-            amount: deflEnd(summary.tradingFeeDrag),
+            amount: rawTradingDisp,
             sublabel: `עמלות ישירות ${formatILS(deflEnd(summary.tradingFeesPaid))}`,
           },
         ]
       : []),
     {
       label: 'מס רווחי הון בעת פדיון',
-      amount: deflEnd(summary.estimatedTaxAtExit),
+      amount: rawTaxDisp,
       sublabel: summary.deductions.taxTrackLabel,
     },
     {
       label: 'סה"כ דמי ניהול, עמלות ומס שנוכו',
-      amount: deflEnd(summary.deductions.totalFeeAndTaxDeductions),
+      amount: totalFeeAndTaxRounded,
       emphasis: 'total',
     },
   ];
@@ -181,19 +189,21 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
   const growthChartData = summary.years.map((y) => {
     const netVal = showRealValues ? y.netBalanceReal : y.netBalanceNominal;
     const inflDiv = Math.pow(1 + Math.max(-99.99, inputs.annualInflation) / 100, y.year);
-    const deposits = showRealValues ? y.cumulativeDeposited / inflDiv : y.cumulativeDeposited;
-    const actualProfit = netVal - deposits;
-    const profit = Math.max(0, actualProfit);
+    const depositsRaw = showRealValues ? y.cumulativeDeposited / inflDiv : y.cumulativeDeposited;
+    const totalNetRounded = Math.round(netVal);
+    const actualProfitRounded = Math.round(netVal - depositsRaw);
+    const depositsRounded = totalNetRounded - actualProfitRounded;
+    const profitRounded = Math.max(0, actualProfitRounded);
     const monthlyDisp = showRealValues
       ? y.monthlyContributionAtYearEnd / inflDiv
       : y.monthlyContributionAtYearEnd;
     return {
       year: `שנה ${y.year}`,
       yearNum: y.year,
-      deposits: Math.round(deposits),
-      profit: Math.round(profit),
-      actualProfit: Math.round(actualProfit),
-      totalNet: Math.round(netVal),
+      deposits: depositsRounded,
+      profit: profitRounded,
+      actualProfit: actualProfitRounded,
+      totalNet: totalNetRounded,
       monthlyAtYearEnd: Math.round(monthlyDisp),
     };
   });
@@ -368,11 +378,13 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                             min={0}
                             step={250}
                             value={rule.amount}
-                            onChange={(e) =>
-                              updateStepUpRule(rule.id, {
-                                amount: Math.max(0, Number(e.target.value) || 0),
-                              })
-                            }
+                            onChange={(e) => {
+                              const parsed = Number(e.target.value);
+                              const safe = Number.isFinite(parsed)
+                                ? Math.min(10_000_000, Math.max(0, parsed))
+                                : 0;
+                              updateStepUpRule(rule.id, { amount: safe });
+                            }}
                             className="w-20 text-xs font-bold text-left px-2 py-1 border border-slate-200 rounded-lg tabular-nums"
                           />
                           <button
@@ -739,35 +751,44 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
             )}
 
             {summary.increaseImpact.hasIncreases && (() => {
-              const isStepDown = summary.increaseImpact.extraDeposited < 0;
-              const extraDepDisp = deflEnd(Math.abs(summary.increaseImpact.extraDeposited));
-              const extraProfDisp = deflEnd(Math.abs(summary.increaseImpact.extraNetProfit));
-              const extraWealthDisp = deflEnd(Math.abs(summary.increaseImpact.totalExtraWealth));
+              const extraDepSigned = deflEnd(summary.increaseImpact.extraDeposited);
+              const extraProfSigned = deflEnd(summary.increaseImpact.extraNetProfit);
+              const extraWealthSigned = deflEnd(summary.increaseImpact.totalExtraWealth);
+              const isStepDown = extraDepSigned < -1;
+              const isPositiveOutcome = extraProfSigned >= 0 && extraWealthSigned >= 0;
               return (
                 <div
                   className={`flex items-start gap-2 px-3.5 py-2.5 rounded-xl border text-xs tabular-nums ${
-                    isStepDown
+                    isStepDown || !isPositiveOutcome
                       ? 'bg-amber-50/80 border-amber-200/80 text-amber-900'
                       : 'bg-emerald-50/80 border-emerald-200/80 text-emerald-900'
                   }`}
                 >
                   <Sparkles
                     className={`w-4 h-4 shrink-0 mt-0.5 ${
-                      isStepDown ? 'text-amber-600' : 'text-emerald-600'
+                      isStepDown || !isPositiveOutcome ? 'text-amber-600' : 'text-emerald-600'
                     }`}
                   />
                   <span>
-                    {isStepDown ? (
+                    {Math.abs(extraDepSigned) <= 1 ? (
                       <>
-                        הפחתת ההפקדות הקטינה את ההפקדות ב-<strong>{formatILS(extraDepDisp)}</strong>{' '}
-                        ואת הרווח הנקי ב-<strong>{formatILS(extraProfDisp)}</strong> (פחות{' '}
-                        <strong>{formatILS(extraWealthDisp)}</strong> בשווי התיק).
+                        שינוי תזמון ההפקדות השפיע על הרווח הנקי ב-
+                        <strong>{formatILS(extraProfSigned, true)}</strong> (השפעה על שווי התיק:{' '}
+                        <strong>{formatILS(extraWealthSigned, true)}</strong>).
+                      </>
+                    ) : isStepDown ? (
+                      <>
+                        הפחתת ההפקדות הקטינה את ההפקדות ב-
+                        <strong>{formatILS(Math.abs(extraDepSigned))}</strong>, השפעה על רווח נקי:{' '}
+                        <strong>{formatILS(extraProfSigned, true)}</strong> (השפעה על התיק:{' '}
+                        <strong>{formatILS(extraWealthSigned, true)}</strong>).
                       </>
                     ) : (
                       <>
-                        הגדלת ההפקדות הוסיפה <strong>{formatILS(extraDepDisp)}</strong> להפקדות
-                        והניבה עוד <strong>{formatILS(extraProfDisp)}</strong> רווח נקי (סה&quot;כ
-                        תוספת של <strong>{formatILS(extraWealthDisp)}</strong> בתיק).
+                        הגדלת ההפקדות הוסיפה <strong>{formatILS(extraDepSigned)}</strong> להפקדות
+                        {extraProfSigned >= 0 ? ' והניבה עוד ' : ' עם השפעת תשואה/עמלות של '}
+                        <strong>{formatILS(extraProfSigned, true)}</strong> רווח נקי (סה&quot;כ
+                        שינוי של <strong>{formatILS(extraWealthSigned, true)}</strong> בתיק).
                       </>
                     )}
                   </span>
@@ -782,7 +803,11 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 {showRealValues ? 'סה"כ הפקדות (ריאלי)' : 'סה"כ הפקדות'}
               </div>
               <div className="text-sm sm:text-xl font-extrabold text-slate-900 tabular-nums whitespace-nowrap mt-1">
-                {formatILS(deflEnd(summary.totalDeposited))}
+                {formatILS(
+                  showRealValues
+                    ? Math.round(displayNetFinal) - Math.round(displayNetProfit)
+                    : summary.totalDeposited
+                )}
               </div>
             </div>
 
@@ -912,7 +937,10 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                         stroke="#4F46E5"
                         strokeDasharray="3 3"
                         label={{
-                          value: 'הגדלת הפקדה',
+                          value:
+                            summary.increaseImpact.extraDeposited < 0
+                              ? 'שינוי הפקדה'
+                              : 'הגדלת הפקדה',
                           position: 'insideTopRight',
                           fill: '#4338CA',
                           fontSize: 10,

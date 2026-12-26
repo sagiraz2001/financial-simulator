@@ -110,16 +110,13 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
   const cashFlowPassed = reSummary.negativeCashFlowMonthsCount === 0;
   const has45DayGap = reSummary.upfrontEquityGap > 0;
 
-  const timelineData = comparison.timeline.map((pt) => {
-    const yrs = pt.month / 12;
-    const reYrs = Math.min(yrs, reSummary.totalYears);
-    const cmYrs = Math.min(yrs, cmYears);
-    return {
-      ...pt,
-      realEstateNetProfit: Math.round(defl(pt.realEstateNetProfit, reYrs)),
-      capitalMarketNetProfit: Math.round(defl(pt.capitalMarketNetProfit, cmYrs)),
-    };
-  });
+  const timelineData = comparison.timeline.map((pt) => ({
+    ...pt,
+    realEstateNetProfit: showRealValues ? pt.realEstateNetProfitReal : pt.realEstateNetProfit,
+    capitalMarketNetProfit: showRealValues
+      ? pt.capitalMarketNetProfitReal
+      : pt.capitalMarketNetProfit,
+  }));
 
   const comparisonRows = [
     {
@@ -159,6 +156,12 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
       cm: 'נמוך (אוטומטי)',
     },
   ];
+
+  const minCashFlowDisplay = defl(
+    reSummary.minDisposableCashFlow,
+    reSummary.minDisposableMonth / 12
+  );
+  const gapCardIsHighRisk = reSummary.gapFundingMode === 'loan' && reSummary.dtiPercent > 38;
 
   return (
     <div className="max-w-5xl mx-auto space-y-5">
@@ -236,8 +239,8 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                   <div className="font-bold">תזרים חודשי עד המכירה</div>
                   <div className="mt-0.5">
                     {cashFlowPassed
-                      ? `עובר חלק — 0 חודשים שליליים (יתרה מינימלית: ${formatILS(reSummary.minDisposableCashFlow, true)})`
-                      : `אזהרה: ${reSummary.negativeCashFlowMonthsCount} חודשים במינוס (שיא גירעון: ${formatILS(reSummary.minDisposableCashFlow, true)})`}
+                      ? `עובר חלק — 0 חודשים שליליים (יתרה מינימלית: ${formatILS(minCashFlowDisplay, true)})`
+                      : `אזהרה: ${reSummary.negativeCashFlowMonthsCount} חודשים במינוס (שיא גירעון: ${formatILS(minCashFlowDisplay, true)})`}
                   </div>
                 </div>
               </div>
@@ -246,7 +249,7 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                 className={`flex items-start gap-2.5 p-3 rounded-xl border ${
                   !has45DayGap
                     ? 'bg-emerald-50/70 border-emerald-200/80 text-emerald-900'
-                    : reSummary.gapFundingMode === 'loan' && reSummary.dtiPercent > 38
+                    : gapCardIsHighRisk
                       ? 'bg-rose-50/70 border-rose-200/80 text-rose-900'
                       : 'bg-amber-50/70 border-amber-200/80 text-amber-900'
                 }`}
@@ -254,7 +257,11 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                 {!has45DayGap ? (
                   <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                 ) : (
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <AlertTriangle
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      gapCardIsHighRisk ? 'text-rose-600' : 'text-amber-600'
+                    }`}
+                  />
                 )}
                 <div>
                   <div className="font-bold">צוואר בקבוק 45 יום</div>
@@ -283,6 +290,12 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
               const flipDrop = showRealValues
                 ? comparison.flipSalePriceDropPercentReal
                 : comparison.flipSalePriceDropPercent;
+              const breakEvenPhrase =
+                reSummary.safetyMarginPercent < 0
+                  ? 'הדירה כבר מתחת למחיר האיזון'
+                  : reSummary.breakEvenSalePrice <= 0
+                    ? 'עודף הכנסות — רווחי גם במכירה ב-0 ₪'
+                    : `ועד ${formatPercent(Math.min(100, reSummary.safetyMarginPercent))}- לפני שהרווח מתאפס`;
               return (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs text-slate-700 tabular-nums">
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
@@ -301,13 +314,19 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                       <>
                         הדירה במערבא סופגת עד{' '}
                         <strong className="text-emerald-700">{formatPercent(flipDrop)}-</strong>{' '}
-                        ירידה במחיר המכירה לפני שההכרעה מתהפכת (ועד{' '}
-                        <strong>{formatPercent(reSummary.safetyMarginPercent)}-</strong> לפני שהרווח מתאפס).
+                        ירידה במחיר המכירה לפני שההכרעה מתהפכת (<strong>{breakEvenPhrase}</strong>).
                       </>
                     ) : (
                       <>
-                        כרגע שוק ההון מוביל; הדירה סופגת עד{' '}
-                        <strong>{formatPercent(reSummary.safetyMarginPercent)}-</strong> ירידה לפני שהרווח מתאפס.
+                        כרגע שוק ההון מוביל;{' '}
+                        <strong>
+                          {reSummary.safetyMarginPercent < 0
+                            ? 'הדירה כבר מתחת למחיר האיזון'
+                            : reSummary.breakEvenSalePrice <= 0
+                              ? 'הדירה רווחית גם במכירה ב-0 ₪'
+                              : `הדירה סופגת עד ${formatPercent(Math.min(100, reSummary.safetyMarginPercent))}- ירידה לפני שהרווח מתאפס`}
+                        </strong>
+                        .
                       </>
                     )}
                   </div>

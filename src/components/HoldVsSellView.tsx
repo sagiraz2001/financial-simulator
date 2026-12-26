@@ -259,40 +259,44 @@ export const HoldVsSellView: React.FC<HoldVsSellViewProps> = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {holdSummary.rows.map((r) => (
-              <tr
-                key={r.key}
-                className={
-                  r.key === sel.key ? 'bg-indigo-50/40 font-semibold' : 'hover:bg-slate-50/70'
-                }
-              >
-                <td className="py-2 px-2.5 font-bold text-slate-800">{r.label}</td>
-                <td className="py-2 px-2.5 text-slate-800">
-                  {formatCompactILS(defl(r.propertyValue, r.yearsFromHandover))}
-                </td>
-                <td className="py-2 px-2.5 text-slate-600">
-                  {r.remainingMortgage > 100
-                    ? formatCompactILS(defl(r.remainingMortgage, r.yearsFromHandover))
-                    : '0 ₪ (סולקה)'}
-                </td>
-                <td className="py-2 px-2.5 text-slate-800">
-                  {formatILS(defl(r.monthlyRentAtHorizon, r.yearsFromHandover))}
-                </td>
-                <td
-                  className={`py-2 px-2.5 font-semibold ${
-                    r.monthlyNetCashFlowAtHorizon >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                  }`}
+            {holdSummary.rows.map((r) => {
+              const deflRow = (v: number) =>
+                deflateToToday(v, r.totalYearsFromStart, annualInflation, showRealValues);
+              return (
+                <tr
+                  key={r.key}
+                  className={
+                    r.key === sel.key ? 'bg-indigo-50/40 font-semibold' : 'hover:bg-slate-50/70'
+                  }
                 >
-                  {formatILS(defl(r.monthlyNetCashFlowAtHorizon, r.yearsFromHandover), true)}
-                </td>
-                <td className="py-2 px-2.5 font-bold text-indigo-700">
-                  {formatILS(defl(r.cumulativeHoldNetProfit, r.yearsFromHandover), true)}
-                </td>
-                <td className="py-2 px-2.5 font-bold text-emerald-700">
-                  {formatILS(defl(r.sellAndInvestNetProfit, r.yearsFromHandover), true)}
-                </td>
-              </tr>
-            ))}
+                  <td className="py-2 px-2.5 font-bold text-slate-800">{r.label}</td>
+                  <td className="py-2 px-2.5 text-slate-800">
+                    {formatCompactILS(deflRow(r.propertyValue))}
+                  </td>
+                  <td className="py-2 px-2.5 text-slate-600">
+                    {r.remainingMortgage > 100
+                      ? formatCompactILS(deflRow(r.remainingMortgage))
+                      : '0 ₪ (סולקה)'}
+                  </td>
+                  <td className="py-2 px-2.5 text-slate-800">
+                    {formatILS(deflRow(r.monthlyRentAtHorizon))}
+                  </td>
+                  <td
+                    className={`py-2 px-2.5 font-semibold ${
+                      r.monthlyNetCashFlowAtHorizon >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                    }`}
+                  >
+                    {formatILS(deflRow(r.monthlyNetCashFlowAtHorizon), true)}
+                  </td>
+                  <td className="py-2 px-2.5 font-bold text-indigo-700">
+                    {formatILS(deflRow(r.cumulativeHoldNetProfit), true)}
+                  </td>
+                  <td className="py-2 px-2.5 font-bold text-emerald-700">
+                    {formatILS(deflRow(r.sellAndInvestNetProfit), true)}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

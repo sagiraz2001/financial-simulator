@@ -44,6 +44,8 @@ interface HeaderProps {
   isSigningIn: boolean;
   isFirebaseConfigured: boolean;
   syncStatus: CloudSyncStatus;
+  syncError: string | null;
+  onRetrySync: () => void;
   onSignInGoogle: () => void;
   onSignOut: () => void;
 }
@@ -100,6 +102,8 @@ export const Header: React.FC<HeaderProps> = ({
   isSigningIn,
   isFirebaseConfigured,
   syncStatus,
+  syncError,
+  onRetrySync,
   onSignInGoogle,
   onSignOut,
 }) => {
@@ -499,10 +503,18 @@ export const Header: React.FC<HeaderProps> = ({
                         className={`absolute -bottom-0.5 -left-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white ${syncMeta.dotClass}`}
                       />
                     </span>
-                    <span className="hidden 2xl:inline text-[11px] font-semibold text-slate-700 max-w-[90px] truncate">
-                      {syncStatus === 'saving' || syncStatus === 'loading'
-                        ? 'שומר...'
-                        : 'מסונכרן'}
+                    <span
+                      className={`hidden 2xl:inline text-[11px] font-semibold max-w-[95px] truncate ${
+                        syncStatus === 'error' ? 'text-rose-600' : 'text-slate-700'
+                      }`}
+                    >
+                      {syncStatus === 'loading'
+                        ? 'טוען...'
+                        : syncStatus === 'saving'
+                          ? 'שומר...'
+                          : syncStatus === 'error'
+                            ? 'שגיאת סנכרון'
+                            : 'מסונכרן'}
                     </span>
                     <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
                   </button>
@@ -541,11 +553,27 @@ export const Header: React.FC<HeaderProps> = ({
                         </div>
                       </div>
 
-                      <div
-                        className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-[11px] font-semibold ${syncMeta.badgeClass}`}
-                      >
-                        {syncMeta.icon}
-                        <span>{syncMeta.label}</span>
+                      <div className="space-y-1.5">
+                        <div
+                          className={`flex items-start gap-2 px-2.5 py-2 rounded-xl border text-[11px] font-semibold ${syncMeta.badgeClass}`}
+                        >
+                          <span className="mt-0.5">{syncMeta.icon}</span>
+                          <span className="leading-snug">
+                            {syncStatus === 'error' && syncError ? syncError : syncMeta.label}
+                          </span>
+                        </div>
+                        {syncStatus === 'error' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onRetrySync();
+                            }}
+                            className="w-full flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-xl transition-colors"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>נסה לסנכרן שוב</span>
+                          </button>
+                        )}
                       </div>
 
                       <div className="border-t border-slate-100 pt-2">

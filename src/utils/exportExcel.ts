@@ -103,23 +103,26 @@ function styleDataCell(
   if (numFmt) cell.numFmt = numFmt;
 }
 
-export async function exportSimulationToExcel(
+export function buildSimulationWorkbook(
   state: SimulatorState,
   reSummary: RealEstateSummary,
   invSummary: InvestmentSummary,
   comparison: ComparisonSummary,
   holdSummary: HoldVsSellSummary,
   scenarioName: string
-): Promise<void> {
+): ExcelJS.Workbook {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'סימולטור החלטות פיננסיות';
   wb.created = new Date();
 
   const dateHebrew = formatDateHebrew();
-  const dateIso = formatDateISO();
 
   const graceLabel =
-    state.realEstate.graceMode === 'none' ? 'ללא גרייס' : 'גרייס חלקי';
+    state.realEstate.graceMode === 'none'
+      ? 'ללא גרייס'
+      : state.realEstate.graceMode === 'full'
+        ? 'גרייס מלא'
+        : 'גרייס חלקי';
   const modeDisplayLabel = state.showRealValues
     ? `כוח קנייה 2026 (ריאלי, אינפלציה ${state.investment.annualInflation}%)`
     : 'ערכים נומינליים';
@@ -162,6 +165,16 @@ export async function exportSimulationToExcel(
   const winnerSSOT = state.showRealValues ? comparison.winnerReal : comparison.winner;
   const cmYears =
     comparison.mode === 'mirror' ? reSummary.totalYears : state.investment.horizonYears;
+  const beStockSSOT = state.showRealValues
+    ? comparison.breakEvenStockReturnReal
+    : comparison.breakEvenStockReturn;
+  const flipDropSSOT = state.showRealValues
+    ? comparison.flipSalePriceDropPercentReal
+    : comparison.flipSalePriceDropPercent;
+  const minCashFlowSSOT = defl(
+    reSummary.minDisposableCashFlow,
+    reSummary.minDisposableMonth / 12
+  );
 
   const winnerText =
     winnerSSOT === 'realEstate'
@@ -176,6 +189,17 @@ export async function exportSimulationToExcel(
       : reSummary.gapFundingMode === 'family'
         ? `פער ${Math.round(reSummary.upfrontEquityGap).toLocaleString('he-IL')} ₪ — עזרה משפחתית (0% במכירה)`
         : `פער ${Math.round(reSummary.upfrontEquityGap).toLocaleString('he-IL')} ₪ — הלוואה משלימה (+${Math.round(reSummary.gapLoanMonthlyPayment).toLocaleString('he-IL')} ₪/ח׳)`;
+
+  const safetyDesc =
+    reSummary.safetyMarginPercent < 0
+      ? 'הדירה כבר מתחת למחיר האיזון'
+      : reSummary.breakEvenSalePrice <= 0
+        ? 'רווחי גם במחיר מכירה 0 ₪'
+        : `סופג עד ${Math.min(100, reSummary.safetyMarginPercent).toFixed(1)}%- ירידה`;
+  const flipDesc =
+    flipDropSSOT > 0
+      ? ` (היפוך ב-${flipDropSSOT.toFixed(1)}%-) `
+      : ' (שוק ההון מוביל)';
 
   const kpiRows: [string, number | string, number | string, string, string?][] = [
     [
@@ -212,7 +236,7 @@ export async function exportSimulationToExcel(
         ? 'עובר חלק (0 חודשים שליליים)'
         : `${reSummary.negativeCashFlowMonthsCount} חודשים במינוס`,
       '-',
-      `יתרה מינימלית: ${Math.round(reSummary.minDisposableCashFlow).toLocaleString('he-IL')} ₪`,
+      `יתרה מינימלית: ${Math.round(minCashFlowSSOT).toLocaleString('he-IL')} ₪`,
       undefined,
     ],
     [
@@ -226,8 +250,8 @@ export async function exportSimulationToExcel(
       'תשואה שנתית משוקללת (IRR נומינלי)',
       comparison.realEstateIrr / 100,
       comparison.capitalMarketIrr / 100,
-      comparison.breakEvenStockReturn !== null
-        ? `נקודת היפוך לשוק ההון: ${comparison.breakEvenStockReturn.toFixed(1)}% לשנה`
+      beStockSSOT !== null
+        ? `נקודת היפוך לשוק ההון: ${beStockSSOT.toFixed(1)}% לשנה`
         : '',
       PERCENT_FMT,
     ],
@@ -235,7 +259,7 @@ export async function exportSimulationToExcel(
       'מחיר איזון לרווח 0 ₪ (נדל"ן)',
       Math.round(defl(reSummary.breakEvenSalePrice)),
       '-',
-      `סופג עד ${reSummary.safetyMarginPercent.toFixed(1)}%- ירידה (היפוך ב-${comparison.flipSalePriceDropPercent.toFixed(1)}%-)`,
+      `${safetyDesc}${flipDesc}`.trim(),
       CURRENCY_FMT,
     ],
     [
@@ -306,7 +330,7 @@ export async function exportSimulationToExcel(
     ws2,
     'ניתוח עסקת הנדל"ן והמשכנתא — לוח תזרים חודשי מלא (רווח נקי סופי אחרי כל ההוצאות והמיסים)',
     `תרחיש: ${scenarioName} | זכייה: ${lotteryLabel} | משיכה ראשונה: ${drawdownLabel} | מכירה: ${reSummary.exitDateLabel} | ${modeDisplayLabel}`,
-    13
+    14
   );
 
   ws2.addRow([]);
@@ -355,7 +379,7 @@ export async function exportSimulationToExcel(
       'תאריך',
       'אחוז',
       'סכום תשלום',
-      'מהון עצמי',
+      'מהון עצמי / גישור',
       'משיכה ממשכנתא',
       'מצטבר משכנתא',
       'החזר (גרייס חלקי)',
@@ -369,15 +393,20 @@ export async function exportSimulationToExcel(
         ms.dateDisplay,
         ms.percentage / 100,
         Math.round(ms.totalAmount),
-        Math.round(ms.equityPortion),
+        Math.round(ms.equityPortion + ms.gapPortion),
         Math.round(ms.mortgageDrawdown),
         Math.round(ms.cumulativeMortgage),
         Math.round(ms.paymentPartialGrace),
         Math.round(ms.paymentNoGrace),
-        Math.round(ms.madadCost),
+        state.realEstate.autoCalculateMadad ? Math.round(ms.madadCost) : 'ידני',
       ]);
       r.eachCell((cell, colNum) => {
-        const fmt = colNum === 3 ? PERCENT_FMT : colNum >= 4 ? CURRENCY_FMT : undefined;
+        const fmt =
+          colNum === 3
+            ? PERCENT_FMT
+            : colNum >= 4 && typeof cell.value === 'number'
+              ? CURRENCY_FMT
+              : undefined;
         styleDataCell(cell, idx % 2 === 1, fmt, colNum === 1);
       });
     });
@@ -385,7 +414,6 @@ export async function exportSimulationToExcel(
   }
 
   // Hold vs. Sell Summary Table (Exit vs 10y/15y/20y/30y)
-  const constYears = reSummary.effectiveConstructionMonths / 12;
   const hHold = ws2.addRow([
     'אופק החזקה',
     'שנה',
@@ -398,7 +426,7 @@ export async function exportSimulationToExcel(
   ]);
   styleHeaderRow(hHold);
   holdSummary.rows.forEach((hr, idx) => {
-    const yrsFromStart = hr.yearsFromHandover + constYears;
+    const yrsFromStart = hr.totalYearsFromStart;
     const r = ws2.addRow([
       hr.label,
       hr.calendarYear,
@@ -464,10 +492,13 @@ export async function exportSimulationToExcel(
     views: [{ rightToLeft: true }],
   });
 
+  const mgmtDragDisplay = Math.round(
+    defl(invSummary.managementFeeDrag, state.investment.horizonYears)
+  );
   styleBanner(
     ws3,
     'תחזית חיסכון והשקעה בשוק ההון — פירוט שנתי (רווח נקי סופי אחרי דמי ניהול, עמלות ומס בפדיון)',
-    `מסלול: ${riskLabel} | תשואה: ${state.investment.expectedAnnualReturn}% | ד"נ: ${state.investment.annualManagementFee}% (עלות מצטברת ${Math.round(invSummary.managementFeeDrag).toLocaleString('he-IL')} ₪) | עמלות מסחר: ${state.investment.tradingFeePercent ?? 0}% | מיסוי: ${invSummary.deductions.taxTrackLabel} | ${modeDisplayLabel}`,
+    `מסלול: ${riskLabel} | תשואה: ${state.investment.expectedAnnualReturn}% | ד"נ: ${state.investment.annualManagementFee}% (עלות מצטברת ${mgmtDragDisplay.toLocaleString('he-IL')} ₪) | עמלות מסחר: ${state.investment.tradingFeePercent ?? 0}% | מיסוי: ${invSummary.deductions.taxTrackLabel} | ${modeDisplayLabel}`,
     10
   );
 
@@ -556,9 +587,10 @@ export async function exportSimulationToExcel(
   styleHeaderRow(hTime);
 
   comparison.timeline.forEach((pt, idx) => {
-    const yrs = pt.month / 12;
-    const reVal = Math.round(defl(pt.realEstateNetProfit, Math.min(yrs, reSummary.totalYears)));
-    const cmVal = Math.round(defl(pt.capitalMarketNetProfit, Math.min(yrs, cmYears)));
+    const reVal = state.showRealValues ? pt.realEstateNetProfitReal : pt.realEstateNetProfit;
+    const cmVal = state.showRealValues
+      ? pt.capitalMarketNetProfitReal
+      : pt.capitalMarketNetProfit;
     const diff = reVal - cmVal;
     const row = ws4.addRow([
       pt.month,
@@ -574,7 +606,26 @@ export async function exportSimulationToExcel(
   });
 
   autoFitColumns(ws4, 15, 28);
+  return wb;
+}
 
+export async function exportSimulationToExcel(
+  state: SimulatorState,
+  reSummary: RealEstateSummary,
+  invSummary: InvestmentSummary,
+  comparison: ComparisonSummary,
+  holdSummary: HoldVsSellSummary,
+  scenarioName: string
+): Promise<void> {
+  const wb = buildSimulationWorkbook(
+    state,
+    reSummary,
+    invSummary,
+    comparison,
+    holdSummary,
+    scenarioName
+  );
+  const dateIso = formatDateISO();
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

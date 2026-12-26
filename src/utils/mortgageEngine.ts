@@ -33,12 +33,16 @@ import {
   formatHebrewMonthYear,
   minDateISO,
   parseYM,
+  signedDaysBetweenISO,
 } from './formatters';
 import {
   getCustomTaxConfig,
   getEffectiveTradingFeePercent,
   simulateCashFlowPortfolio,
 } from './investmentEngine';
+import { calculateAnnualizedIRR } from './irr';
+
+export { calculateAnnualizedIRR };
 
 /**
  * Standard Spitzer (annuity) monthly payment formula.
@@ -78,67 +82,6 @@ export function getTrancheSchedule(
     map.set(month, (map.get(month) ?? 0) + trancheAmount);
   }
   return map;
-}
-
-/**
- * Computes annualized IRR (%) from a monthly cash flow series (index 0 = month 0).
- * Guaranteed finite output (never NaN or Infinity).
- */
-export function calculateAnnualizedIRR(monthlyCashFlows: number[]): number {
-  if (monthlyCashFlows.length < 2) return 0;
-
-  let hasPositive = false;
-  let hasNegative = false;
-  for (const cf of monthlyCashFlows) {
-    if (cf > 0.01) hasPositive = true;
-    if (cf < -0.01) hasNegative = true;
-  }
-  if (!hasPositive || !hasNegative) return 0;
-
-  const npv = (r: number): number => {
-    let sum = 0;
-    let denom = 1;
-    const base = 1 + r;
-    if (base <= 0.0001) return Number.POSITIVE_INFINITY;
-    for (let t = 0; t < monthlyCashFlows.length; t++) {
-      if (t > 0) denom *= base;
-      sum += monthlyCashFlows[t] / denom;
-    }
-    return sum;
-  };
-
-  let low = -0.075;
-  let high = 0.15;
-  let npvLow = npv(low);
-  let npvHigh = npv(high);
-
-  if (npvLow * npvHigh > 0) {
-    low = -0.25;
-    high = 0.5;
-    npvLow = npv(low);
-    npvHigh = npv(high);
-    if (npvLow * npvHigh > 0) return 0;
-  }
-
-  for (let i = 0; i < 80; i++) {
-    const mid = (low + high) / 2;
-    const npvMid = npv(mid);
-    if (Math.abs(npvMid) < 1e-4) {
-      const ann = (Math.pow(1 + mid, 12) - 1) * 100;
-      return Number.isFinite(ann) ? ann : 0;
-    }
-    if (npvLow * npvMid <= 0) {
-      high = mid;
-      npvHigh = npvMid;
-    } else {
-      low = mid;
-      npvLow = npvMid;
-    }
-  }
-
-  const finalMonthly = (low + high) / 2;
-  const ann = (Math.pow(1 + finalMonthly, 12) - 1) * 100;
-  return Number.isFinite(ann) ? ann : 0;
 }
 
 /**
@@ -267,9 +210,22 @@ export function calculateRealEstate(
   const loanTermMonths = Math.max(12, Math.round(inputs.loanTermYears * 12));
 
   // 1. Contractual Madad Pre-Calculation (0% on first 20%, 50% on last 80%, capped at handoverDate)
+  const rawRoundedAmounts = milestonesSource.map((ms) =>
+    Math.round(inputs.contractPrice * (ms.percentage / 100))
+  );
+  const totalMilestonePct = milestonesSource.reduce((s, m) => s + m.percentage, 0);
+  if (rawRoundedAmounts.length > 0 && Math.abs(totalMilestonePct - 100) < 0.01) {
+    const sumRounded = rawRoundedAmounts.reduce((s, a) => s + a, 0);
+    const remainder = Math.round(inputs.contractPrice) - sumRounded;
+    rawRoundedAmounts[rawRoundedAmounts.length - 1] = Math.max(
+      0,
+      rawRoundedAmounts[rawRoundedAmounts.length - 1] + remainder
+    );
+  }
+
   let totalAutoMadad = 0;
-  const milestoneMadads = milestonesSource.map((ms) => {
-    const totalAmount = Math.round(inputs.contractPrice * (ms.percentage / 100));
+  const milestoneMadads = milestonesSource.map((ms, idx) => {
+    const totalAmount = rawRoundedAmounts[idx];
     let madadCost = 0;
     if (ms.indexationRate > 0 && inputs.annualMadadRate > 0) {
       const cappedDate = minDateISO(ms.dateISO, handoverDateISO);
@@ -334,8 +290,8 @@ export function calculateRealEstate(
   // First 45 days contract due = exact sum of milestones due within first 60 days (2.2.1 = 7% + 2.2.2 = 13% => 20%)
   const first45DaysContractDue = isContractMode
     ? milestonesSource.reduce((sum, ms, idx) => {
-        const isFirst45 =
-          ms.indexationRate === 0 || daysBetweenISO(signingDateISO, ms.dateISO) <= 60;
+        const rawDays = signedDaysBetweenISO(signingDateISO, ms.dateISO);
+        const isFirst45 = ms.indexationRate === 0 || (rawDays >= 0 && rawDays <= 60);
         return sum + (isFirst45 ? milestoneMadads[idx].totalAmount : 0);
       }, 0)
     : Math.round(inputs.contractPrice * 0.2);
@@ -390,9 +346,10 @@ export function calculateRealEstate(
     };
   });
 
+  const effectiveCushion = Math.min(cashCushion, inputs.initialEquity);
   const totalMortgageDrawn = isContractMode
     ? runningMortgage
-    : Math.max(0, inputs.mortgageAmount + cashCushion);
+    : Math.max(0, inputs.mortgageAmount + effectiveCushion);
   const effectiveMortgageAmount = totalMortgageDrawn;
 
   let firstDrawdownDateYM: string;
@@ -401,8 +358,16 @@ export function calculateRealEstate(
   let trancheMap: Map<number, number>;
 
   if (isContractMode) {
+    // Anchor contract timeline to first construction milestone (independent of equity level)
+    // so raising initialEquity never creates a -108K valuation cliff!
+    const firstConstructionMs =
+      rawMilestones.find((m) => m.indexationRate > 0) ?? rawMilestones[2] ?? rawMilestones[0];
     const firstMortgageMs = rawMilestones.find((m) => m.mortgageDrawdown > 0.01);
-    firstDrawdownDateYM = firstMortgageMs ? firstMortgageMs.dateYM : '2027-07';
+    const projectTimelineStartYM = firstConstructionMs ? firstConstructionMs.dateYM : '2027-07';
+    firstDrawdownDateYM =
+      firstMortgageMs && firstMortgageMs.dateYM < projectTimelineStartYM
+        ? firstMortgageMs.dateYM
+        : projectTimelineStartYM;
     keyHandoverDateYM = handoverYMFromContract;
     effectiveConstructionMonths = Math.max(
       1,
@@ -451,7 +416,7 @@ export function calculateRealEstate(
   const exitDateYM = addMonthsYM(keyHandoverDateYM, effectiveRentalMonths);
   const earliestExemptDateYM = addMonthsYM(keyHandoverDateYM, 18);
 
-  const totalMonths = Math.max(1, effectiveConstructionMonths + effectiveRentalMonths);
+  const totalMonths = effectiveConstructionMonths + effectiveRentalMonths;
   const totalYears = totalMonths / 12;
 
   const declaredExpensesTotal =
@@ -501,6 +466,7 @@ export function calculateRealEstate(
 
   // Day-0 out of pocket = equityUsedUpfront + laterAncillaryCosts
   let cumulativeOutOfPocket = equityUsedUpfront + laterAncillaryCosts;
+  let peakOutOfPocket = cumulativeOutOfPocket;
   const irrCashFlows: number[] = [-(equityUsedUpfront + laterAncillaryCosts)];
 
   const baseEffectiveMonthlyRent = inputs.expectedRent * (1 - inputs.vacancyRate / 100);
@@ -621,10 +587,10 @@ export function calculateRealEstate(
       totalNetRentReceived += rentForMonth;
     }
 
-    // Supplemental Gap Loan Payment (starts Month 2 through min(loanTerm, exitMonth))
+    // Supplemental Gap Loan Payment (starts Month 1 through min(loanTerm, exitMonth))
     let gapLoanPayment = 0;
     let gapLoanInterestPaid = 0;
-    if (hasGapLoan && m >= 2 && remainingGapBalance > 0.01) {
+    if (hasGapLoan && m >= 1 && remainingGapBalance > 0.01) {
       const gapInterest = remainingGapBalance * gapMonthlyRate;
       gapLoanPayment = Math.min(remainingGapBalance + gapInterest, gapLoanMonthlyPayment);
       gapLoanInterestPaid = gapInterest;
@@ -636,6 +602,9 @@ export function calculateRealEstate(
 
     const netCashFlowToDeal = rentForMonth - mortgagePayment - insurancePaid - gapLoanPayment;
     cumulativeOutOfPocket = Math.max(0, cumulativeOutOfPocket - netCashFlowToDeal);
+    if (cumulativeOutOfPocket > peakOutOfPocket) {
+      peakOutOfPocket = cumulativeOutOfPocket;
+    }
 
     const disposableCashFlow =
       householdIncome -
@@ -684,16 +653,25 @@ export function calculateRealEstate(
     });
   }
 
+  if (rows.length === 0) {
+    minDisposableCashFlow = inputs.netIncome - totalMonthlyHouseholdExpenses;
+  }
+
   if (effectiveRentalMonths === 0) {
     const remainingTerm = Math.max(1, loanTermMonths - effectiveConstructionMonths);
     fullMonthlyMortgagePayment = calcSpitzerPMT(balance, monthlyRate, remainingTerm);
   }
 
   const remainingTermPostConstruction = Math.max(1, loanTermMonths - effectiveConstructionMonths);
-  // Only the portion of cashCushion that actually increases mortgage drawdown raises the monthly mortgage payment
+  // Compute exact mortgage increase attributable to cashCushion (handles crossing 100% cash ceiling)
+  const maxFundedNeeded = totalContractMilestonesSum + signingDayFees;
+  const mortgageWithoutCushion = Math.max(
+    0,
+    maxFundedNeeded - Math.max(inputs.initialEquity, total45DayCashNeeded)
+  );
   const mortgageIncreaseFromCushion = isContractMode
-    ? Math.max(0, Math.min(cashCushion, inputs.initialEquity - total45DayCashNeeded))
-    : cashCushion;
+    ? Math.max(0, totalMortgageDrawn - mortgageWithoutCushion)
+    : effectiveCushion;
   const cushionMonthlyPaymentDelta =
     mortgageIncreaseFromCushion > 0
       ? calcSpitzerPMT(mortgageIncreaseFromCushion, monthlyRate, remainingTermPostConstruction)
@@ -776,11 +754,15 @@ export function calculateRealEstate(
       ? ((expectedSalePrice - breakEvenSalePrice) / expectedSalePrice) * 100
       : 0;
 
-  irrCashFlows[irrCashFlows.length - 1] += cashFromSale;
+  if (irrCashFlows.length >= 2) {
+    irrCashFlows[irrCashFlows.length - 1] += cashFromSale;
+  } else {
+    irrCashFlows.push(cashFromSale);
+  }
   const annualizedIrrPercent = calculateAnnualizedIRR(irrCashFlows);
 
   const totalRoiPercent =
-    cumulativeOutOfPocket > 0 ? (netProfit / cumulativeOutOfPocket) * 100 : 0;
+    peakOutOfPocket > 0 ? (netProfit / peakOutOfPocket) * 100 : 0;
 
   const totalRentalNetGap =
     totalNetRentReceived - totalRentalMortgagePaid - totalRentalInsurance;
@@ -797,10 +779,18 @@ export function calculateRealEstate(
     fullMonthlyMortgagePayment + inputs.otherLoans + (hasGapLoan ? gapLoanMonthlyPayment : 0);
 
   const dtiPercent =
-    effectiveBankIncome > 0 ? (dtiDebtMonthly / effectiveBankIncome) * 100 : 0;
+    effectiveBankIncome > 0
+      ? (dtiDebtMonthly / effectiveBankIncome) * 100
+      : dtiDebtMonthly > 0
+        ? 100
+        : 0;
 
   const actualDtiPercent =
-    inputs.netIncome > 0 ? (dtiDebtMonthly / inputs.netIncome) * 100 : 0;
+    inputs.netIncome > 0
+      ? (dtiDebtMonthly / inputs.netIncome) * 100
+      : dtiDebtMonthly > 0
+        ? 100
+        : 0;
 
   let dtiStatus: 'green' | 'yellow' | 'orange' | 'red' = 'green';
   if (dtiPercent > 40) dtiStatus = 'red';
@@ -830,9 +820,11 @@ export function calculateRealEstate(
   );
 
   const computedMilestones: ComputedMilestoneRow[] = rawMilestones.map((ms) => {
-    const mIdx = diffMonthsYM(firstDrawdownDateYM, ms.dateYM) + 1;
-    const hasMortgage =
-      ms.cumulativeMortgage > 0.01 && mIdx >= 1 && mIdx <= effectiveConstructionMonths;
+    const mIdx = Math.max(
+      1,
+      Math.min(effectiveConstructionMonths, diffMonthsYM(firstDrawdownDateYM, ms.dateYM) + 1)
+    );
+    const hasMortgage = ms.cumulativeMortgage > 0.01 && effectiveConstructionMonths >= 1;
     return {
       id: ms.id,
       clause: ms.clause,
@@ -1047,7 +1039,7 @@ export function calculateHoldVsSell(
   const maxHoldYears = 30;
   const maxHoldMonths = maxHoldYears * 12;
   const handoverYear = parseYM(reSummary.keyHandoverDateYM).year;
-  const legalExitMonthsFromHandover = Math.max(1, reSummary.effectiveRentalMonths);
+  const legalExitMonthsFromHandover = Math.max(0, reSummary.effectiveRentalMonths);
   const legalExitYear = parseYM(reSummary.exitDateYM).year;
   const annualInflation = globalSettings.annualInflation ?? invInputs.annualInflation;
 
@@ -1097,11 +1089,12 @@ export function calculateHoldVsSell(
   let cashFlowCrossoverYearsFromHandover: number | null = null;
 
   for (let rm = 1; rm <= maxHoldMonths; rm++) {
+    // Match calculateRealEstate: charge insurance BEFORE subtracting principal on payoff month
+    const insurance = balance > 0.01 ? reInputs.monthlyInsurance : 0;
     const interest = balance > 0.01 ? balance * monthlyRate : 0;
     const mortgagePayment = balance > 0.01 ? Math.min(balance + interest, fixedSpitzer) : 0;
     const principalPaid = Math.max(0, mortgagePayment - interest);
     balance = Math.max(0, balance - principalPaid);
-    const insurance = balance > 0.01 ? reInputs.monthlyInsurance : 0;
 
     let gapPmt = 0;
     if (hasGapLoan && gapBal > 0.01) {
@@ -1135,9 +1128,9 @@ export function calculateHoldVsSell(
     const monthlyMortgageAndIns = mortgagePayment + insurance + gapPmt;
     const netRentalFlow = monthlyRent - monthlyMortgageAndIns;
 
-    if (cashFlowCrossoverYear === null && rm > 24 && monthlyRent >= monthlyMortgageAndIns) {
+    if (cashFlowCrossoverYear === null && monthlyRent >= monthlyMortgageAndIns) {
       cashFlowCrossoverYearsFromHandover = Math.ceil(rm / 12);
-      cashFlowCrossoverYear = handoverYear + cashFlowCrossoverYearsFromHandover;
+      cashFlowCrossoverYear = parseYM(addMonthsYM(reSummary.keyHandoverDateYM, rm)).year;
     }
 
     cumRentalMortgageAndIns += mortgagePayment + insurance;
@@ -1190,12 +1183,9 @@ export function calculateHoldVsSell(
     const flows: number[] = new Array(extraMonths + 1).fill(0);
     flows[0] = Math.max(0, reSummary.cashFromSale);
 
-    let extraOutOfPocketInvested = 0;
     for (let k = 1; k <= extraMonths; k++) {
       const snap = monthlyHoldSnapshots[legalExitMonthsFromHandover + k - 1];
-      const avoidedOutflow = -snap.netRentalFlow;
-      flows[k] = avoidedOutflow;
-      extraOutOfPocketInvested += avoidedOutflow;
+      flows[k] = -snap.netRentalFlow;
     }
 
     const invested = simulateCashFlowPortfolio(
@@ -1208,8 +1198,8 @@ export function calculateHoldVsSell(
       customTax
     );
 
-    const marketGain = invested.netFinalBalanceNominal - (flows[0] + extraOutOfPocketInvested);
-    return reSummary.netProfit + marketGain;
+    // Use invested.netProfitNominal directly so withdrawal taxes, sell fees, and portfolio depletion are exact
+    return reSummary.netProfit + invested.netProfitNominal;
   };
 
   const buildRow = (
@@ -1217,21 +1207,36 @@ export function calculateHoldVsSell(
     label: string,
     targetMonths: number
   ): HoldHorizonRow => {
-    const safeMonth = Math.min(maxHoldMonths, Math.max(1, targetMonths));
-    const snap = monthlyHoldSnapshots[safeMonth - 1];
+    const safeMonth =
+      key === 'exit'
+        ? Math.min(maxHoldMonths, Math.max(0, targetMonths))
+        : Math.min(maxHoldMonths, Math.max(1, targetMonths));
+    const snap = safeMonth === 0 ? null : monthlyHoldSnapshots[safeMonth - 1];
+    const holdProfit = key === 'exit' ? reSummary.netProfit : snap!.holdNetProfit;
     const sellProfit =
-      key === 'exit' ? reSummary.netProfit : computeSellAndInvestProfitAt(safeMonth);
-    const holdProfit = key === 'exit' ? reSummary.netProfit : snap.holdNetProfit;
+      key === 'exit'
+        ? reSummary.netProfit
+        : safeMonth <= legalExitMonthsFromHandover
+          ? snap!.holdNetProfit
+          : computeSellAndInvestProfitAt(safeMonth);
+
+    const exactYearsFromHandover = safeMonth / 12;
+    const totalYearsFromStart =
+      key === 'exit'
+        ? reSummary.totalYears
+        : (reSummary.effectiveConstructionMonths + safeMonth) / 12;
 
     return {
       key,
       label,
-      yearsFromHandover: Number((safeMonth / 12).toFixed(1)),
-      calendarYear: handoverYear + Math.round(safeMonth / 12),
-      propertyValue: key === 'exit' ? reSummary.expectedSalePrice : snap.propertyValue,
-      remainingMortgage: key === 'exit' ? reSummary.remainingBalanceAtExit : snap.remainingMortgage,
-      monthlyRentAtHorizon: snap.monthlyRent,
-      monthlyNetCashFlowAtHorizon: snap.netRentalFlow,
+      yearsFromHandover: Number(exactYearsFromHandover.toFixed(1)),
+      exactYearsFromHandover,
+      totalYearsFromStart,
+      calendarYear: handoverYear + Math.round(exactYearsFromHandover),
+      propertyValue: key === 'exit' ? reSummary.expectedSalePrice : snap!.propertyValue,
+      remainingMortgage: key === 'exit' ? reSummary.remainingBalanceAtExit : snap!.remainingMortgage,
+      monthlyRentAtHorizon: snap ? snap.monthlyRent : baseEffectiveMonthlyRent,
+      monthlyNetCashFlowAtHorizon: snap ? snap.netRentalFlow : -fixedSpitzer,
       cumulativeHoldNetProfit: holdProfit,
       sellAndInvestNetProfit: sellProfit,
       differenceHoldMinusSell: holdProfit - sellProfit,

@@ -269,6 +269,8 @@ export interface HoldHorizonRow {
   key: 'exit' | 'y10' | 'y15' | 'y20' | 'y30';
   label: string;
   yearsFromHandover: number;
+  exactYearsFromHandover: number;
+  totalYearsFromStart: number;
   calendarYear: number;
   propertyValue: number;
   remainingMortgage: number;
@@ -498,6 +500,8 @@ export interface ComparisonPoint {
   yearLabel: string;
   realEstateNetProfit: number;
   capitalMarketNetProfit: number;
+  realEstateNetProfitReal: number;
+  capitalMarketNetProfitReal: number;
 }
 
 export interface SensitivityCell {

@@ -31,9 +31,12 @@ export interface FinancialSimulationStore {
   scenarios: ReturnType<typeof useSimulatorStorage>['scenarios'];
   activeScenarioName: string;
   syncStatus: CloudSyncStatus;
+  syncError: string | null;
   pendingLocalMigration: PendingLocalMigration | null;
   migrateLocalToCloud: () => Promise<void>;
   dismissLocalMigration: () => void;
+  retryCloudSync: () => void;
+  flushPendingCloudSave: () => Promise<void>;
   updateRealEstate: (updated: RealEstateInputs) => void;
   updateInvestment: (updated: InvestmentInputs) => void;
   setComparisonMode: (mode: ComparisonMode) => void;
@@ -160,9 +163,12 @@ export function useFinancialSimulation(
     scenarios: storage.scenarios,
     activeScenarioName: storage.activeScenarioName,
     syncStatus: storage.syncStatus,
+    syncError: storage.syncError,
     pendingLocalMigration: storage.pendingLocalMigration,
     migrateLocalToCloud: storage.migrateLocalToCloud,
     dismissLocalMigration: storage.dismissLocalMigration,
+    retryCloudSync: storage.retryCloudSync,
+    flushPendingCloudSave: storage.flushPendingCloudSave,
     updateRealEstate,
     updateInvestment,
     setComparisonMode,

@@ -60,10 +60,18 @@ export function findBreakEvenStockReturn(
     return achieved - targetNetProfit;
   };
 
+  if (!deposits.some((d) => Math.abs(d) > 0.01)) {
+    return null;
+  }
+
   let low = -25;
   let high = 65;
   let fLow = evalDiff(low);
   let fHigh = evalDiff(high);
+
+  if (Math.abs(fLow) < 0.25 && Math.abs(fHigh) < 0.25) {
+    return null;
+  }
 
   if (fLow * fHigh > 0) {
     return null;
@@ -165,9 +173,11 @@ function computeInterimRealEstateProfits(
       tax = Math.max(0, currentMarketValue - effBasis) * 0.25;
     }
 
+    const unpaidContractBalance = Math.max(0, reSummary.totalMortgageDrawn - row.cumulativeDrawn);
     const cashIfSoldNow =
       currentMarketValue -
       row.remainingBalance -
+      unpaidContractBalance -
       row.remainingGapBalance -
       sellingCosts -
       tax;
@@ -241,44 +251,51 @@ export function calculateComparison(
       customTax
     );
 
-    const mirrorZeroAll =
-      invInputs.annualManagementFee > 0 || tradingFeePercent > 0
-        ? simulateCashFlowPortfolio(
-            mirrorDeposits,
-            invInputs.expectedAnnualReturn,
-            0,
-            0,
-            invInputs.taxTrack,
-            annualInflation,
-            customTax
-          )
-        : mirrorResult;
-
-    const mirrorZeroMgmt =
+    // Measure pure fee drags on 0%-tax runs so interim withdrawal sell commissions are captured identically
+    const mirrorWithFeesNoTax = simulateCashFlowPortfolio(
+      mirrorDeposits,
+      invInputs.expectedAnnualReturn,
+      invInputs.annualManagementFee,
+      tradingFeePercent,
+      'exempt',
+      annualInflation,
+      undefined
+    );
+    const mirrorZeroMgmtNoTax =
       invInputs.annualManagementFee > 0
         ? simulateCashFlowPortfolio(
             mirrorDeposits,
             invInputs.expectedAnnualReturn,
             0,
             tradingFeePercent,
-            invInputs.taxTrack,
+            'exempt',
             annualInflation,
-            customTax
+            undefined
           )
-        : mirrorResult;
+        : mirrorWithFeesNoTax;
+    const mirrorZeroAllNoTax =
+      invInputs.annualManagementFee > 0 || tradingFeePercent > 0
+        ? simulateCashFlowPortfolio(
+            mirrorDeposits,
+            invInputs.expectedAnnualReturn,
+            0,
+            0,
+            'exempt',
+            annualInflation,
+            undefined
+          )
+        : mirrorWithFeesNoTax;
 
     const mirrorMgmtDrag = Math.max(
       0,
-      mirrorZeroMgmt.grossFinalBalance - mirrorResult.grossFinalBalance
-    );
-    const mirrorProceedsBeforeTax = Math.max(
-      0,
-      mirrorResult.grossFinalBalance - mirrorResult.exitSellFee
+      mirrorZeroMgmtNoTax.netProfitNominal - mirrorWithFeesNoTax.netProfitNominal
     );
     const mirrorTotalFeeDrag = Math.max(
       0,
-      mirrorZeroAll.grossFinalBalance - mirrorProceedsBeforeTax
+      mirrorZeroAllNoTax.netProfitNominal - mirrorWithFeesNoTax.netProfitNominal
     );
+    const mirrorTradingFeeDrag =
+      tradingFeePercent > 0 ? Math.max(0, mirrorTotalFeeDrag - mirrorMgmtDrag) : 0;
 
     capitalMarketOutOfPocket = mirrorResult.totalDeposited;
     capitalMarketExitValue = mirrorResult.netFinalBalanceNominal;
@@ -286,20 +303,30 @@ export function calculateComparison(
     capitalMarketNetProfitReal = mirrorResult.netProfitReal;
     capitalMarketTax = mirrorResult.estimatedTaxAtExit;
     capitalMarketManagementFeeDrag = mirrorMgmtDrag;
-    capitalMarketTradingFees = mirrorResult.tradingFeesPaid;
+    capitalMarketTradingFees = mirrorTradingFeeDrag;
     capitalMarketTotalDeductions = mirrorTotalFeeDrag + mirrorResult.estimatedTaxAtExit;
 
     const mirrorIrrFlows = [...mirrorResult.actualNetFlows];
     mirrorIrrFlows[mirrorIrrFlows.length - 1] += mirrorResult.netFinalBalanceNominal;
     capitalMarketIrr = calculateAnnualizedIRR(mirrorIrrFlows);
 
-    timeline = reSummary.rows.map((row, idx) => ({
-      month: row.month,
-      dateLabel: row.dateLabel,
-      yearLabel: row.dateFullLabel,
-      realEstateNetProfit: Math.round(interimReProfits[idx] ?? 0),
-      capitalMarketNetProfit: Math.round(mirrorResult.months[idx]?.netProfitNominal ?? 0),
-    }));
+    timeline = reSummary.rows.map((row, idx) => {
+      const isLast = idx === reSummary.rows.length - 1;
+      const reNom = interimReProfits[idx] ?? 0;
+      const reReal = isLast
+        ? reSummary.netProfitReal
+        : deflateToToday(reNom, Math.min(row.month / 12, reSummary.totalYears), annualInflation, true);
+      const cmPt = mirrorResult.months[idx];
+      return {
+        month: row.month,
+        dateLabel: row.dateLabel,
+        yearLabel: row.dateFullLabel,
+        realEstateNetProfit: Math.round(reNom),
+        capitalMarketNetProfit: Math.round(cmPt?.netProfitNominal ?? 0),
+        realEstateNetProfitReal: Math.round(reReal),
+        capitalMarketNetProfitReal: Math.round(isLast ? capitalMarketNetProfitReal : cmPt?.netProfitReal ?? 0),
+      };
+    });
   } else {
     // STRICT SSOT: Exact equality to Tab 2
     capitalMarketOutOfPocket = invSummary.totalDeposited;
@@ -308,7 +335,7 @@ export function calculateComparison(
     capitalMarketNetProfitReal = invSummary.netProfitReal;
     capitalMarketTax = invSummary.estimatedTaxAtExit;
     capitalMarketManagementFeeDrag = invSummary.managementFeeDrag;
-    capitalMarketTradingFees = invSummary.tradingFeesPaid;
+    capitalMarketTradingFees = invSummary.tradingFeeDrag;
     capitalMarketTotalDeductions = invSummary.deductions.totalFeeAndTaxDeductions;
 
     const customIrrFlows = customDeposits.map((d) => -d);
@@ -322,10 +349,16 @@ export function calculateComparison(
         m <= interimReProfits.length
           ? interimReProfits[m - 1]
           : interimReProfits[interimReProfits.length - 1] ?? 0;
-      const cmVal =
+      const reValReal =
+        m >= interimReProfits.length
+          ? reSummary.netProfitReal
+          : deflateToToday(reVal, Math.min(m / 12, reSummary.totalYears), annualInflation, true);
+      const cmMonth =
         m <= invSummary.months.length
-          ? invSummary.months[m - 1].netProfitNominal
-          : invSummary.months[invSummary.months.length - 1]?.netProfitNominal ?? 0;
+          ? invSummary.months[m - 1]
+          : invSummary.months[invSummary.months.length - 1];
+      const cmVal = cmMonth?.netProfitNominal ?? 0;
+      const cmValReal = m >= invSummary.months.length ? capitalMarketNetProfitReal : cmMonth?.netProfitReal ?? 0;
 
       timeline.push({
         month: m,
@@ -333,6 +366,8 @@ export function calculateComparison(
         yearLabel: formatHebrewMonthYear(dateYM, false),
         realEstateNetProfit: Math.round(reVal),
         capitalMarketNetProfit: Math.round(cmVal),
+        realEstateNetProfitReal: Math.round(reValReal),
+        capitalMarketNetProfitReal: Math.round(cmValReal),
       });
     }
   }
@@ -372,7 +407,7 @@ export function calculateComparison(
 
   // For Real mode: target RE nominal profit whose deflated value equals capitalMarketNetProfitReal
   const targetReNominalForRealParity =
-    capitalMarketNetProfitReal * Math.pow(1 + Math.max(0, annualInflation) / 100, reSummary.totalYears);
+    capitalMarketNetProfitReal * Math.pow(1 + Math.max(-99.99, annualInflation) / 100, reSummary.totalYears);
   const flipSalePriceDropPercentReal = computeExactFlipSalePriceDropPercent(
     reInputs,
     reSummary,
@@ -388,10 +423,7 @@ export function calculateComparison(
   ];
 
   const centerStock = Number(invInputs.expectedAnnualReturn.toFixed(2));
-  const lowStock =
-    centerStock >= 2.5
-      ? Number((centerStock - 2.5).toFixed(2))
-      : Number((centerStock - 2.5).toFixed(2));
+  const lowStock = Number((centerStock - 2.5).toFixed(2));
   const stockReturnRates = [
     Math.max(-5, lowStock),
     centerStock,
@@ -435,7 +467,7 @@ export function calculateComparison(
           customTax
         );
         stockProfit = stockRes.netProfitNominal;
-        stockProfitReal = deflateToToday(stockProfit, cmYears, annualInflation, true);
+        stockProfitReal = stockRes.netProfitReal;
       }
 
       const diff = reSim.netProfit - stockProfit;

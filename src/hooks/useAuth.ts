@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   User,
   getRedirectResult,
@@ -65,8 +65,11 @@ export function useAuth(options?: UseAuthOptions) {
   );
   const [isSigningIn, setIsSigningIn] = useState<boolean>(false);
 
-  const onError = options?.onError;
-  const onSignedOut = options?.onSignedOut;
+  const onErrorRef = useRef(options?.onError);
+  onErrorRef.current = options?.onError;
+  const onSignedOutRef = useRef(options?.onSignedOut);
+  onSignedOutRef.current = options?.onSignedOut;
+  const isSigningInRef = useRef(false);
 
   useEffect(() => {
     if (!auth) {
@@ -75,43 +78,59 @@ export function useAuth(options?: UseAuthOptions) {
     }
 
     let isMounted = true;
+    let authStateResolved = false;
+    let redirectResolved = false;
+
+    const finishLoadingIfReady = () => {
+      if (isMounted && authStateResolved && redirectResolved) {
+        setAuthLoading(false);
+      }
+    };
 
     // Handle redirect sign-in result (e.g., iPhone/Safari or blocked popup fallback)
-    getRedirectResult(auth).catch((err) => {
-      if (!isMounted) return;
-      const msg = mapFirebaseAuthError(err);
-      if (msg && onError) {
-        onError(msg);
-      }
-    });
+    getRedirectResult(auth)
+      .catch((err) => {
+        if (!isMounted) return;
+        const msg = mapFirebaseAuthError(err);
+        if (msg) {
+          onErrorRef.current?.(msg);
+        }
+      })
+      .finally(() => {
+        redirectResolved = true;
+        finishLoadingIfReady();
+      });
 
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       if (!isMounted) return;
       setUser(toAuthUser(firebaseUser));
-      setAuthLoading(false);
+      authStateResolved = true;
+      finishLoadingIfReady();
     });
 
     return () => {
       isMounted = false;
       unsubscribe();
     };
-  }, [onError]);
+  }, []);
 
   /**
    * Calls signInWithPopup synchronously inside the click handler (no async work before it)
    * so Chrome, Edge, and Safari do not block the popup. Falls back to signInWithRedirect
-   * automatically if the popup is blocked or cancelled by another popup request.
+   * ONLY on popup-blocked or unsupported popup environment (never on cancelled-popup-request).
    */
   const signInWithGoogle = useCallback(() => {
-    if (!auth || !googleProvider) {
+    if (!auth || !googleProvider || isSigningInRef.current) {
       return;
     }
+    isSigningInRef.current = true;
     setIsSigningIn(true);
     signInWithPopup(auth, googleProvider)
       .catch(async (err) => {
         const code = getFirebaseErrorCode(err);
         if (
-          (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request') &&
+          (code === 'auth/popup-blocked' ||
+            code === 'auth/operation-not-supported-in-this-environment') &&
           auth &&
           googleProvider
         ) {
@@ -120,34 +139,35 @@ export function useAuth(options?: UseAuthOptions) {
             return;
           } catch (redirectErr) {
             const redirectMsg = mapFirebaseAuthError(redirectErr);
-            if (redirectMsg && onError) onError(redirectMsg);
+            if (redirectMsg) onErrorRef.current?.(redirectMsg);
             return;
           }
         }
         const msg = mapFirebaseAuthError(err);
-        if (msg && onError) {
-          onError(msg);
+        if (msg) {
+          onErrorRef.current?.(msg);
         }
       })
       .finally(() => {
+        isSigningInRef.current = false;
         setIsSigningIn(false);
       });
-  }, [onError]);
+  }, []);
 
   const signOut = useCallback(async () => {
     if (!auth) {
       setUser(null);
-      onSignedOut?.();
+      onSignedOutRef.current?.();
       return;
     }
     try {
       await firebaseSignOut(auth);
-      onSignedOut?.();
+      onSignedOutRef.current?.();
     } catch (err) {
       console.error('Error signing out:', err);
-      onError?.('אירעה שגיאה בהתנתקות — נסה שוב');
+      onErrorRef.current?.('אירעה שגיאה בהתנתקות — נסה שוב');
     }
-  }, [onError, onSignedOut]);
+  }, []);
 
   return {
     user,

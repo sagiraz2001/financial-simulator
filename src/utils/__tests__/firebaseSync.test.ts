@@ -1,4 +1,33 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const mockDoc = vi.fn((_db, ...segments: string[]) => ({
+  path: segments.join('/'),
+  id: segments[segments.length - 1],
+}));
+const mockCollection = vi.fn((_db, ...segments: string[]) => ({
+  path: segments.join('/'),
+}));
+const mockGetDoc = vi.fn();
+const mockGetDocs = vi.fn();
+const mockSetDoc = vi.fn();
+const mockDeleteDoc = vi.fn();
+const mockServerTimestamp = vi.fn(() => ({ __serverTimestamp: true }));
+
+vi.mock('firebase/firestore', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('firebase/firestore')>();
+  return {
+    ...actual,
+    doc: (...args: unknown[]) => mockDoc(...(args as [unknown, ...string[]])),
+    collection: (...args: unknown[]) => mockCollection(...(args as [unknown, ...string[]])),
+    getDoc: (...args: unknown[]) => mockGetDoc(...args),
+    getDocs: (...args: unknown[]) => mockGetDocs(...args),
+    setDoc: (...args: unknown[]) => mockSetDoc(...args),
+    deleteDoc: (...args: unknown[]) => mockDeleteDoc(...args),
+    serverTimestamp: () => mockServerTimestamp(),
+  };
+});
+
+import type { Firestore } from 'firebase/firestore';
 import {
   auth,
   db,
@@ -6,13 +35,22 @@ import {
   googleProvider,
   isFirebaseConfigured,
   mapFirebaseAuthError,
+  mapFirestoreError,
 } from '../../lib/firebase';
 import {
+  deleteCloudScenario,
   hasNonDefaultLocalState,
+  loadCloudScenarios,
+  loadCloudState,
   mergeLocalAndCloudScenarios,
+  sanitizeForFirestore,
+  sanitizeScenarioId,
+  saveCloudScenario,
+  saveCloudState,
 } from '../../lib/firestoreSync';
 import { mergeWithDefaults } from '../../hooks/useSimulatorStorage';
 import {
+  DEFAULT_CONTRACT_MILESTONES,
   DEFAULT_GLOBAL_SETTINGS,
   DEFAULT_SIMULATOR_STATE,
   SavedScenario,
@@ -22,14 +60,30 @@ import { calculateRealEstate } from '../mortgageEngine';
 import { calculateCapitalMarket } from '../investmentEngine';
 import { calculateComparison } from '../comparisonEngine';
 
-describe('Firebase Safe Initialization, Migration & SSOT Hydration Tests', () => {
+function assertNoUndefinedOrNonFinite(val: unknown, path = 'root'): void {
+  expect(val, `Unexpected undefined at ${path}`).not.toBeUndefined();
+  if (typeof val === 'number') {
+    expect(Number.isFinite(val), `Non-finite number at ${path}: ${val}`).toBe(true);
+  } else if (Array.isArray(val)) {
+    val.forEach((item, idx) => assertNoUndefinedOrNonFinite(item, `${path}[${idx}]`));
+  } else if (val !== null && typeof val === 'object') {
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      assertNoUndefinedOrNonFinite(v, `${path}.${k}`);
+    }
+  }
+}
+
+describe('Firebase Safe Initialization, Migration, Sanitization & SSOT Hydration Tests', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
   it('falls back gracefully to guest mode when VITE_FIREBASE_* env vars are absent', () => {
     expect(isFirebaseConfigured).toBe(false);
     expect(auth).toBeNull();
     expect(db).toBeNull();
     expect(googleProvider).toBeNull();
 
-    // Missing or partially populated env objects strictly return null
     expect(getFirebaseConfigFromEnv({})).toBeNull();
     expect(
       getFirebaseConfigFromEnv({
@@ -68,17 +122,42 @@ describe('Firebase Safe Initialization, Migration & SSOT Hydration Tests', () =>
     });
   });
 
-  it('maps Firebase Auth errors to clear Hebrew user messages and silences manual popup close', () => {
+  it('maps Firebase Auth and Firestore errors to clear Hebrew user messages', () => {
     expect(mapFirebaseAuthError({ code: 'auth/unauthorized-domain' })).toBe(
       'הדומיין לא מאושר בהגדרות Firebase'
     );
     expect(mapFirebaseAuthError({ code: 'auth/popup-closed-by-user' })).toBeNull();
+    expect(mapFirebaseAuthError({ code: 'auth/cancelled-popup-request' })).toBeNull();
     expect(mapFirebaseAuthError({ code: 'auth/network-request-failed' })).toContain('שגיאת רשת');
+    expect(mapFirebaseAuthError({ code: 'auth/web-storage-unsupported' })).toContain('אחסון');
     expect(mapFirebaseAuthError(new Error('unknown'))).toContain('שגיאה בהתחברות');
+
+    expect(mapFirestoreError({ code: 'permission-denied' })).toContain('permission-denied');
+    expect(mapFirestoreError({ code: 'unavailable' })).toContain('שמורים מקומית');
+    expect(mapFirestoreError({ code: 'unauthenticated' })).toContain('התחבר מחדש');
   });
 
-  it('detects non-default guest state accurately for first-login migration prompts', () => {
+  it('detects non-default guest state accurately regardless of object key order', () => {
     expect(hasNonDefaultLocalState(DEFAULT_SIMULATOR_STATE, mergeWithDefaults)).toBe(false);
+
+    // Extra legacy unknown keys or reordered milestone keys must NOT falsely trigger migration
+    const reorderedWithLegacy = {
+      ...DEFAULT_SIMULATOR_STATE,
+      realEstate: {
+        ...DEFAULT_SIMULATOR_STATE.realEstate,
+        signingDayFees: 27_320,
+        contractMilestones: DEFAULT_CONTRACT_MILESTONES.map((m) => ({
+          note: m.note,
+          indexationRate: m.indexationRate,
+          dateISO: m.dateISO,
+          percentage: m.percentage,
+          label: m.label,
+          clause: m.clause,
+          id: m.id,
+        })),
+      },
+    } as SimulatorState;
+    expect(hasNonDefaultLocalState(reorderedWithLegacy, mergeWithDefaults)).toBe(false);
 
     const modified: SimulatorState = {
       ...DEFAULT_SIMULATOR_STATE,
@@ -123,13 +202,270 @@ describe('Firebase Safe Initialization, Migration & SSOT Hydration Tests', () =>
     );
 
     expect(merged.length).toBe(2);
-    // Cloud version wins on ID collision
     const shared = merged.find((s) => s.id === 'shared-1');
     expect(shared?.name).toBe('מערבא ענן');
     expect(shared?.state.realEstate.contractPrice).toBe(2_050_000);
-    // Local-only scenario is queued for upload and sorted newest-first
     expect(localOnlyToUpload.map((s) => s.id)).toEqual(['local-only-2']);
     expect(merged[0].id).toBe('local-only-2');
+  });
+
+  it('round-trips EVERY SINGLE RealEstateInputs, InvestmentInputs, and Global field through sanitizeForFirestore -> mergeWithDefaults', () => {
+    const customState: SimulatorState = {
+      realEstate: {
+        scheduleMode: 'even',
+        contractSigningDate: '2027-01-15',
+        handoverDate: '2030-03-01',
+        contractMilestones: DEFAULT_CONTRACT_MILESTONES.map((m, idx) => ({
+          ...m,
+          percentage: idx === 0 ? 10 : idx === 1 ? 10 : m.percentage,
+          note: `custom-${idx}`,
+        })),
+        firstDrawdownDate: '2027-09',
+        constructionMonths: 30,
+        numTranches: 5,
+        gradualDrawdown: false,
+        contractPrice: 2_250_000,
+        marketValue: 2_750_000,
+        initialEquity: 450_000,
+        mortgageAmount: 1_800_000,
+        syncEquityMortgage: false,
+        cashCushion: 45_000,
+        annualInterestRate: 5.15,
+        loanTermYears: 25,
+        monthlyInsurance: 260,
+        graceMode: 'none',
+        gapFundingMode: 'loan',
+        gapLoanInterestRate: 7.25,
+        gapLoanTermYears: 7,
+        isSingleHome: false,
+        purchaseTaxAuto: false,
+        purchaseTaxManual: 180_000,
+        buyerLawyerMode: 'fixed',
+        buyerLawyerPercent: 0.75,
+        buyerLawyerIncludeVat: false,
+        buyerLawyerFixed: 15_000,
+        contractorLawyerCost: 6_500,
+        mortgageAdvisorCost: 8_500,
+        bankAppraisalNotaryCost: 4_200,
+        autoCalculateMadad: false,
+        annualMadadRate: 3.1,
+        manualMadadCost: 44_000,
+        utilitiesConnectionCost: 6_100,
+        homeInspectionCost: 2_700,
+        rentalFitOutCost: 48_000,
+        ancillaryCosts: 120_000,
+        ancillaryBreakdown: {
+          indexCost: 44_000,
+          legalAdvisorCost: 30_000,
+          acEquipmentCost: 48_000,
+        },
+        useAncillaryBreakdown: false,
+        netIncome: 31_500,
+        separateBankIncome: false,
+        bankRecognizedIncome: 25_000,
+        futureIncomeRaise: 3_000,
+        futureIncomeRaiseMonth: 18,
+        expenses: {
+          currentRent: 6_500,
+          vaadBayit: 750,
+          arnona: 850,
+          electricity: 500,
+          water: 180,
+          daycare: 4_100,
+          groceries: 2_200,
+          fuel: 950,
+          privateInsurance: 450,
+          miscExpenses: 4_200,
+        },
+        tempExpenseEnabled: false,
+        tempExpenseAmount: 2_800,
+        tempExpenseMonths: 6,
+        otherLoans: 1_200,
+        lotteryDate: '2026-09',
+        autoLegalSaleRule: false,
+        rentalMonths: 48,
+        expectedRent: 7_200,
+        vacancyRate: 7,
+        autoRentalTax: false,
+        manualMonthlyRentalTax: 350,
+        handoverSoftnessEnabled: true,
+        handoverSoftnessDiscountPercent: 18,
+        handoverSoftnessExtraVacantMonths: 2,
+        salePriceWaveDiscountPercent: 6,
+        holdRentGrowthRate: 3.25,
+        holdHorizonYears: 15,
+        salePriceMode: 'manual',
+        annualAppreciation: 3.5,
+        manualSalePrice: 3_150_000,
+        sellingCosts: 42_000,
+        capitalGainsTaxExempt: false,
+        capitalGainsTaxAuto: false,
+        capitalGainsTaxManual: 85_000,
+      },
+      investment: {
+        initialLumpSum: 220_000,
+        monthlyContribution: 4_200,
+        depositStepUps: [
+          { id: 'st1', timingType: 'year', timingValue: 3, mode: 'add', amount: 1_500 },
+          { id: 'st2', timingType: 'month', timingValue: 49, mode: 'set', amount: 6_500 },
+        ],
+        annualEscalatorPercent: 2,
+        futureStepUpAmount: 500,
+        futureStepUpMonth: 30,
+        horizonYears: 12,
+        riskProfile: 'generalEquity',
+        expectedAnnualReturn: 8.2,
+        volatilityRange: 5.5,
+        annualManagementFee: 0.45,
+        tradingFeePercent: 0.12,
+        depositFee: 0.05,
+        taxTrack: 'nominal15',
+        customTaxRateEnabled: true,
+        customTaxRatePercent: 20,
+        customTaxIsReal: false,
+        annualInflation: 2.9,
+        showRealValues: true,
+      },
+      comparisonMode: 'custom',
+      showRealValues: true,
+    };
+
+    const sanitized = sanitizeForFirestore(customState);
+    assertNoUndefinedOrNonFinite(sanitized);
+
+    const roundTripped = mergeWithDefaults(sanitized);
+    expect(roundTripped).toEqual(customState);
+  });
+
+  it('resists null, NaN, Infinity, arrays, and corrupted nested docs without throwing', () => {
+    const corrupted = {
+      realEstate: {
+        contractPrice: null,
+        annualInterestRate: Number.NaN,
+        gapLoanInterestRate: Number.POSITIVE_INFINITY,
+        graceMode: 'bogusGrace',
+        expenses: null,
+        ancillaryBreakdown: 'invalid',
+        contractMilestones: [null, { percentage: Number.NaN, dateISO: 'bad-date' }],
+      },
+      investment: {
+        expectedAnnualReturn: null,
+        riskProfile: 'msciWorld',
+        depositStepUps: [null, { timingType: 'month', timingValue: 13, mode: 'add', amount: 500 }],
+        showRealValues: true,
+      },
+      comparisonMode: 'invalidMode',
+    };
+
+    const hydrated = mergeWithDefaults(corrupted);
+    assertNoUndefinedOrNonFinite(hydrated);
+    expect(hydrated.realEstate.contractPrice).toBe(DEFAULT_SIMULATOR_STATE.realEstate.contractPrice);
+    expect(hydrated.realEstate.graceMode).toBe(DEFAULT_SIMULATOR_STATE.realEstate.graceMode);
+    expect(hydrated.investment.riskProfile).toBe('generalEquity');
+    expect(hydrated.investment.depositStepUps.length).toBe(1);
+    expect(hydrated.showRealValues).toBe(true);
+    expect(hydrated.investment.showRealValues).toBe(true);
+    expect(mergeWithDefaults([]).realEstate.contractPrice).toBe(1_800_000);
+
+    // sanitizeForFirestore must eliminate undefined and Infinity/NaN
+    const dirty = sanitizeForFirestore({
+      a: 1,
+      b: undefined,
+      c: Number.NaN,
+      d: Number.POSITIVE_INFINITY,
+      nested: { x: undefined, y: Number.NEGATIVE_INFINITY, arr: [1, undefined, Number.NaN] },
+    });
+    expect('b' in dirty).toBe(false);
+    expect(dirty.c).toBe(0);
+    expect(dirty.d).toBe(0);
+    expect('x' in dirty.nested).toBe(false);
+    expect(dirty.nested.y).toBe(0);
+    expect(dirty.nested.arr).toEqual([1, 0]);
+  });
+
+  it('writes & reads strictly under users/{uid}/state/current and users/{uid}/scenarios/{id} via mocked Firestore', async () => {
+    const fakeDb = {} as Firestore;
+    const uid = 'uid_user_123';
+    mockSetDoc.mockResolvedValue(undefined);
+    mockDeleteDoc.mockResolvedValue(undefined);
+
+    const stateToSave: SimulatorState = {
+      ...DEFAULT_SIMULATOR_STATE,
+      realEstate: {
+        ...DEFAULT_SIMULATOR_STATE.realEstate,
+        contractPrice: 2_120_000,
+        signingDayFees: undefined,
+      },
+      showRealValues: true,
+      investment: { ...DEFAULT_SIMULATOR_STATE.investment, showRealValues: true },
+    };
+
+    // 1. Save state atomically (NO { merge: true }, zero undefined/NaN)
+    await saveCloudState(fakeDb, uid, stateToSave, 'מערבא בדיקה');
+    expect(mockDoc).toHaveBeenCalledWith(fakeDb, 'users', uid, 'state', 'current');
+    expect(mockSetDoc).toHaveBeenCalledTimes(1);
+    const [refArg, payloadArg, optionsArg] = mockSetDoc.mock.calls[0];
+    expect(refArg.path).toBe(`users/${uid}/state/current`);
+    expect(optionsArg).toBeUndefined();
+    assertNoUndefinedOrNonFinite(payloadArg);
+    expect(payloadArg.activeScenarioName).toBe('מערבא בדיקה');
+    expect(payloadArg.updatedAt).toEqual({ __serverTimestamp: true });
+
+    // 2. Load state round-trip
+    mockGetDoc.mockResolvedValueOnce({
+      exists: () => true,
+      data: () => ({
+        state: payloadArg.state,
+        activeScenarioName: payloadArg.activeScenarioName,
+      }),
+    });
+    const loaded = await loadCloudState(fakeDb, uid, mergeWithDefaults);
+    expect(loaded.exists).toBe(true);
+    expect(loaded.activeScenarioName).toBe('מערבא בדיקה');
+    expect(loaded.state?.realEstate.contractPrice).toBe(2_120_000);
+    expect(loaded.state?.showRealValues).toBe(true);
+
+    // 3. Scenario create vs update preserves createdAt and sanitizes IDs containing '/'
+    expect(sanitizeScenarioId('bad/id/with/slashes')).toBe('bad_id_with_slashes');
+    expect(sanitizeScenarioId('   ')).toMatch(/^scn_/);
+
+    const scenario: SavedScenario = {
+      id: 'bad/id',
+      name: 'תרחיש ראשון',
+      savedAt: '2026-12-26T10:00:00.000Z',
+      state: stateToSave,
+    };
+    await saveCloudScenario(fakeDb, uid, scenario, false);
+    const createCall = mockSetDoc.mock.calls[1];
+    expect(createCall[0].path).toBe(`users/${uid}/scenarios/bad_id`);
+    expect(createCall[1].createdAt).toEqual({ __serverTimestamp: true });
+    expect(createCall[2]).toBeUndefined();
+
+    await saveCloudScenario(fakeDb, uid, scenario, true);
+    const updateCall = mockSetDoc.mock.calls[2];
+    expect(updateCall[0].path).toBe(`users/${uid}/scenarios/bad_id`);
+    expect('createdAt' in updateCall[1]).toBe(false);
+    expect(updateCall[2]).toEqual({ mergeFields: ['name', 'savedAt', 'state', 'updatedAt'] });
+
+    // 4. Load & delete scenarios
+    mockGetDocs.mockResolvedValueOnce([
+      {
+        id: 'bad_id',
+        data: () => ({
+          name: 'תרחיש ראשון',
+          savedAt: '2026-12-26T10:00:00.000Z',
+          state: payloadArg.state,
+        }),
+      },
+    ]);
+    const scenarios = await loadCloudScenarios(fakeDb, uid, mergeWithDefaults);
+    expect(scenarios.length).toBe(1);
+    expect(scenarios[0].id).toBe('bad_id');
+
+    await deleteCloudScenario(fakeDb, uid, 'bad/id');
+    expect(mockDeleteDoc).toHaveBeenCalledWith(
+      expect.objectContaining({ path: `users/${uid}/scenarios/bad_id` })
+    );
   });
 
   it('hydrates partial/legacy cloud state via mergeWithDefaults without corrupting SSOT math', () => {
@@ -139,7 +475,7 @@ describe('Firebase Safe Initialization, Migration & SSOT Hydration Tests', () =>
         expectedRent: 6_200,
       },
       investment: {
-        riskProfile: 'msciWorld' as never, // legacy v1 risk profile ID
+        riskProfile: 'msciWorld' as never,
         horizonYears: 10,
       },
       showRealValues: true,

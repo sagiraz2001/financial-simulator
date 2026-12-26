@@ -32,15 +32,17 @@ export const SliderInput: React.FC<SliderInputProps> = ({
   compact = false,
   disabled = false,
 }) => {
-  const [inputText, setInputText] = useState<string>(String(value));
+  const safeValue = Number.isFinite(value) ? value : min;
+  const maxReasonableAbs = Math.max(Math.abs(max) * 100, 1_000_000_000);
+  const [inputText, setInputText] = useState<string>(String(safeValue));
   const [isFocused, setIsFocused] = useState(false);
   const [showTooltip, setShowTooltip] = useState(false);
 
   useEffect(() => {
     if (!isFocused) {
-      setInputText(String(value));
+      setInputText(String(safeValue));
     }
-  }, [value, isFocused]);
+  }, [safeValue, isFocused]);
 
   const handleTextChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value;
@@ -50,7 +52,7 @@ export const SliderInput: React.FC<SliderInputProps> = ({
     if (cleaned === '' || cleaned === '-' || cleaned === '.') return;
 
     const parsed = Number(cleaned);
-    if (Number.isFinite(parsed)) {
+    if (Number.isFinite(parsed) && Math.abs(parsed) <= maxReasonableAbs) {
       if (!allowNegative && parsed < 0) return;
       onChange(parsed);
     }
@@ -61,15 +63,16 @@ export const SliderInput: React.FC<SliderInputProps> = ({
     const cleaned = inputText.replace(/,/g, '').trim();
     const parsed = Number(cleaned);
     if (!Number.isFinite(parsed) || cleaned === '') {
-      setInputText(String(value));
+      setInputText(String(safeValue));
     } else {
-      const safe = !allowNegative && parsed < 0 ? 0 : parsed;
+      const bounded = Math.max(-maxReasonableAbs, Math.min(maxReasonableAbs, parsed));
+      const safe = !allowNegative && bounded < 0 ? 0 : bounded;
       onChange(safe);
       setInputText(String(safe));
     }
   };
 
-  const clampedValue = Math.min(max, Math.max(min, value));
+  const clampedValue = Math.min(max, Math.max(min, safeValue));
   const percent = max > min ? ((clampedValue - min) / (max - min)) * 100 : 0;
 
   const badgeColors = {
@@ -119,11 +122,11 @@ export const SliderInput: React.FC<SliderInputProps> = ({
             value={
               isFocused
                 ? inputText
-                : value.toLocaleString('he-IL', { maximumFractionDigits: 2 })
+                : safeValue.toLocaleString('he-IL', { maximumFractionDigits: 2 })
             }
             onFocus={() => {
               setIsFocused(true);
-              setInputText(String(value));
+              setInputText(String(safeValue));
             }}
             onChange={handleTextChange}
             onBlur={handleBlur}

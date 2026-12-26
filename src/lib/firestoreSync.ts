@@ -23,6 +23,67 @@ export interface CloudStateResult {
 }
 
 /**
+ * Validates and sanitizes a scenario document ID so it can never create an invalid
+ * odd-segment Firestore path (e.g. empty string or containing '/').
+ */
+export function sanitizeScenarioId(id: string): string {
+  const cleaned = (typeof id === 'string' ? id : '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 80);
+  if (cleaned.length > 0) return cleaned;
+  return `scn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/**
+ * Validates an ISO date string; falls back to current ISO timestamp if corrupted.
+ */
+export function sanitizeIsoTimestamp(value: unknown): string {
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) {
+      return new Date(parsed).toISOString();
+    }
+  }
+  return new Date().toISOString();
+}
+
+/**
+ * Recursively strips `undefined` object keys and replaces non-finite numbers
+ * (`NaN`, `Infinity`, `-Infinity`) with `0` so Firestore `setDoc` never throws or persists `null` corruption.
+ */
+export function sanitizeForFirestore<T>(value: T): T {
+  if (value === null || value === undefined) {
+    return value;
+  }
+  if (typeof value === 'number') {
+    return (Number.isFinite(value) ? value : 0) as unknown as T;
+  }
+  if (typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => sanitizeForFirestore(item)) as unknown as T;
+  }
+  const output: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    if (val === undefined) continue;
+    if (typeof val === 'number' && !Number.isFinite(val)) {
+      output[key] = 0;
+    } else if (val !== null && typeof val === 'object') {
+      output[key] = sanitizeForFirestore(val);
+    } else {
+      output[key] = val;
+    }
+  }
+  return output as T;
+}
+
+/**
  * Pure canonical check whether a guest user has modified simulator inputs away from defaults.
  */
 export function hasNonDefaultLocalState(
@@ -54,24 +115,31 @@ export function mergeLocalAndCloudScenarios(
   const cloudFingerprints = new Set<string>();
 
   for (const s of cloudScenarios) {
+    const safeId = sanitizeScenarioId(s.id);
     const normalized: SavedScenario = {
-      ...s,
+      id: safeId,
+      name: s.name.trim(),
+      savedAt: sanitizeIsoTimestamp(s.savedAt),
       state: normalize(s.state),
     };
-    cloudById.set(normalized.id, normalized);
-    cloudFingerprints.add(`${normalized.name.trim()}::${normalized.savedAt}`);
+    cloudById.set(safeId, normalized);
+    cloudFingerprints.add(`${normalized.name}::${normalized.savedAt}`);
   }
 
   const localOnlyToUpload: SavedScenario[] = [];
   for (const s of localScenarios) {
-    if (!s || typeof s.id !== 'string' || typeof s.name !== 'string') continue;
-    const fp = `${s.name.trim()}::${s.savedAt}`;
-    if (!cloudById.has(s.id) && !cloudFingerprints.has(fp)) {
+    if (!s || typeof s.id !== 'string' || typeof s.name !== 'string' || !s.name.trim()) continue;
+    const safeId = sanitizeScenarioId(s.id);
+    const safeSavedAt = sanitizeIsoTimestamp(s.savedAt);
+    const fp = `${s.name.trim()}::${safeSavedAt}`;
+    if (!cloudById.has(safeId) && !cloudFingerprints.has(fp)) {
       const normalized: SavedScenario = {
-        ...s,
+        id: safeId,
+        name: s.name.trim(),
+        savedAt: safeSavedAt,
         state: normalize(s.state),
       };
-      cloudById.set(normalized.id, normalized);
+      cloudById.set(safeId, normalized);
       localOnlyToUpload.push(normalized);
     }
   }
@@ -105,13 +173,14 @@ export async function loadCloudState(
     state: normalize(data.state ?? null),
     activeScenarioName:
       typeof data.activeScenarioName === 'string' && data.activeScenarioName.trim()
-        ? data.activeScenarioName
+        ? data.activeScenarioName.trim()
         : 'תרחיש ברירת מחדל',
   };
 }
 
 /**
  * Writes latest simulation state to `users/{uid}/state/current` with `updatedAt: serverTimestamp()`.
+ * Overwrites document atomically (no `{ merge: true }`) so removed optional legacy keys never linger.
  */
 export async function saveCloudState(
   firestore: Firestore,
@@ -120,17 +189,16 @@ export async function saveCloudState(
   activeScenarioName: string
 ): Promise<void> {
   const ref = doc(firestore, 'users', uid, 'state', 'current');
-  // Deep-clone via JSON so undefined values are stripped cleanly before Firestore write
-  const cleanState = JSON.parse(JSON.stringify(state)) as SimulatorState;
-  await setDoc(
-    ref,
-    {
-      state: cleanState,
-      activeScenarioName,
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
+  const cleanState = sanitizeForFirestore(state);
+  const safeName =
+    typeof activeScenarioName === 'string' && activeScenarioName.trim()
+      ? activeScenarioName.trim()
+      : 'תרחיש ברירת מחדל';
+  await setDoc(ref, {
+    state: cleanState,
+    activeScenarioName: safeName,
+    updatedAt: serverTimestamp(),
+  });
 }
 
 /**
@@ -151,11 +219,11 @@ export async function loadCloudScenarios(
       savedAt?: string;
       state?: Partial<SimulatorState>;
     };
-    if (typeof data.name === 'string' && data.state) {
+    if (typeof data.name === 'string' && data.name.trim() && data.state) {
       loaded.push({
-        id: docSnap.id,
-        name: data.name,
-        savedAt: typeof data.savedAt === 'string' ? data.savedAt : new Date().toISOString(),
+        id: sanitizeScenarioId(docSnap.id),
+        name: data.name.trim(),
+        savedAt: sanitizeIsoTimestamp(data.savedAt),
         state: normalize(data.state),
       });
     }
@@ -166,25 +234,40 @@ export async function loadCloudScenarios(
 
 /**
  * Persists a single named scenario under `users/{uid}/scenarios/{scenarioId}`.
+ * Preserves original `createdAt` when `isUpdate === true`.
  */
 export async function saveCloudScenario(
   firestore: Firestore,
   uid: string,
-  scenario: SavedScenario
+  scenario: SavedScenario,
+  isUpdate = false
 ): Promise<void> {
-  const ref = doc(firestore, 'users', uid, 'scenarios', scenario.id);
-  const cleanState = JSON.parse(JSON.stringify(scenario.state)) as SimulatorState;
-  await setDoc(
-    ref,
-    {
-      name: scenario.name,
-      savedAt: scenario.savedAt,
+  const safeId = sanitizeScenarioId(scenario.id);
+  const ref = doc(firestore, 'users', uid, 'scenarios', safeId);
+  const cleanState = sanitizeForFirestore(scenario.state);
+  const safeSavedAt = sanitizeIsoTimestamp(scenario.savedAt);
+  const safeName = scenario.name.trim();
+
+  if (isUpdate) {
+    await setDoc(
+      ref,
+      {
+        name: safeName,
+        savedAt: safeSavedAt,
+        state: cleanState,
+        updatedAt: serverTimestamp(),
+      },
+      { mergeFields: ['name', 'savedAt', 'state', 'updatedAt'] }
+    );
+  } else {
+    await setDoc(ref, {
+      name: safeName,
+      savedAt: safeSavedAt,
       state: cleanState,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
+    });
+  }
 }
 
 /**
@@ -195,6 +278,7 @@ export async function deleteCloudScenario(
   uid: string,
   scenarioId: string
 ): Promise<void> {
-  const ref = doc(firestore, 'users', uid, 'scenarios', scenarioId);
+  const safeId = sanitizeScenarioId(scenarioId);
+  const ref = doc(firestore, 'users', uid, 'scenarios', safeId);
   await deleteDoc(ref);
 }

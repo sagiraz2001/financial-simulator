@@ -51,7 +51,7 @@ export function getFirebaseConfigFromEnv(env: FirebaseEnvSource): FirebaseOption
 }
 
 /**
- * Extracts a Firebase error code (e.g. 'auth/unauthorized-domain') if present.
+ * Extracts a Firebase error code (e.g. 'auth/unauthorized-domain' or 'permission-denied') if present.
  */
 export function getFirebaseErrorCode(error: unknown): string {
   if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
@@ -68,6 +68,7 @@ export function mapFirebaseAuthError(error: unknown): string | null {
   const code = getFirebaseErrorCode(error);
   switch (code) {
     case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
       return null;
     case 'auth/unauthorized-domain':
       return 'הדומיין לא מאושר בהגדרות Firebase';
@@ -81,10 +82,43 @@ export function mapFirebaseAuthError(error: unknown): string | null {
       return 'החשבון כבר קיים עם שיטת התחברות אחרת';
     case 'auth/user-disabled':
       return 'חשבון המשתמש הושבת — פנה לתמיכה';
+    case 'auth/user-token-expired':
+      return 'פג תוקף ההתחברות — התחבר מחדש';
+    case 'auth/web-storage-unsupported':
+      return 'הדפדפן חוסם אחסון מקומי / עוגיות — אשר אחסון כדי להתחבר';
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'סביבת הדפדפן אינה תומכת בחלון קופץ — מעביר להתחברות מלאה...';
+    case 'auth/invalid-api-key':
+      return 'מפתח Firebase אינו תקין — בדוק את הגדרות הסביבה';
+    case 'auth/internal-error':
+      return 'שגיאה פנימית בשרת ההתחברות — נסה שוב בעוד רגע';
     case 'auth/popup-blocked':
       return 'הדפדפן חסם את חלון ההתחברות — מעביר להתחברות מלאה...';
     default:
       return 'אירעה שגיאה בהתחברות עם Google — נסה שוב';
+  }
+}
+
+/**
+ * Translates Cloud Firestore errors into clear, user-friendly Hebrew messages.
+ */
+export function mapFirestoreError(error: unknown): string {
+  const code = getFirebaseErrorCode(error).replace(/^firestore\//, '');
+  switch (code) {
+    case 'permission-denied':
+      return 'אין הרשאת גישה לענן (permission-denied) — בדוק את כללי Firestore';
+    case 'unauthenticated':
+      return 'פג תוקף ההתחברות לענן — התחבר מחדש עם Google';
+    case 'unavailable':
+      return 'שירות הענן אינו זמין כרגע — הנתונים שמורים מקומית';
+    case 'resource-exhausted':
+      return 'חריגה ממכסת הכתיבות בענן — נסה שוב מאוחר יותר';
+    case 'deadline-exceeded':
+      return 'החיבור לענן ארך זמן רב מדי — בדוק חיבור לאינטרנט';
+    case 'failed-precondition':
+      return 'שגיאת תצורה במסד הנתונים בענן — פנה למנהל המערכת';
+    default:
+      return 'שגיאה בסנכרון מול הענן — הנתונים נשמרו מקומית';
   }
 }
 

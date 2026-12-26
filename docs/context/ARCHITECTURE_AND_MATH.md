@@ -21,12 +21,10 @@
 5. **Mirror Mode Parity & Global Real Toggle**: Mirror Mode feeds Tab 1's exact post-expense monthly out-of-pocket cash-flow array into `simulateCashFlowPortfolio` (`±1 ₪` out-of-pocket parity). Global Nominal/Real toggle deflates future figures by `(1 + inflation)^years` consistently across all 3 tabs and exports.
 
 ## Firebase Auth & Cloud Firestore Sync
-- **Safe Initialization (`src/lib/firebase.ts`)**: Reads only 6 Vite env vars (`VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`; template in `.env.example`). Missing env vars gracefully fall back to offline `localStorage` guest mode without crashing.
-- **Auth (`src/hooks/useAuth.ts`)**: Google Sign-In calls `signInWithPopup` directly inside click handler with automatic `signInWithRedirect` + `getRedirectResult` fallback for Safari/iOS/popup-blocked browsers.
-- **Firestore Data Paths (`src/lib/firestoreSync.ts`)**: Strictly per-user under `users/{uid}`:
-  - `users/{uid}/state/current`: live simulator state + `activeScenarioName` + `updatedAt: serverTimestamp()` (debounced `1200ms` auto-save).
-  - `users/{uid}/scenarios/{scenarioId}`: named scenario snapshots (`name`, `state`, `savedAt`, `createdAt`, `updatedAt`).
-- **Hydration & SSOT**: Cloud state is normalized via `mergeWithDefaults` into `useSimulatorStorage` → `useFinancialSimulation`, propagating immediately to all 3 tabs, disclaimers, charts, Excel, and PDF.
+- **Safe Initialization (`src/lib/firebase.ts`)**: Reads only 6 `VITE_FIREBASE_*` env vars (template in `.env.example`), falling back to offline `localStorage` guest mode when absent; includes Hebrew mappers (`mapFirebaseAuthError`, `mapFirestoreError`).
+- **Auth (`src/hooks/useAuth.ts`)**: Google Sign-In calls `signInWithPopup` synchronously inside click handler with `signInWithRedirect` + `getRedirectResult` fallback on popup block.
+- **Firestore Data Paths & Guards (`src/lib/firestoreSync.ts`, `src/hooks/useSimulatorStorage.ts`)**: Strictly per-user under `users/{uid}/state/current` (`1200ms`-debounced + `visibilitychange`/`pagehide`/pre-signout flush) and `users/{uid}/scenarios/{scenarioId}`. Payloads pass `sanitizeForFirestore` (no `undefined`/`NaN`/`Infinity`); auto-save stays strictly locked if hydration fails; `localStorage` is isolated per UID on login/sign-out.
+- **Hydration & SSOT**: Cloud state is validated per-field via `mergeWithDefaults` into `useFinancialSimulation`, propagating immediately to all 3 tabs, disclaimers, charts, Excel, and PDF.
 
 ## Exports & Automated Audit Suite
 - **Excel Export**: `src/utils/exportExcel.ts` (4 RTL sheets via ExcelJS).
