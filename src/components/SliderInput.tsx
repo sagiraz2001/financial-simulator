@@ -38,6 +38,7 @@ export const SliderInput: React.FC<SliderInputProps> = ({
   const maxReasonableAbs = Math.max(Math.abs(max) * 100, 1_000_000_000);
   const [inputText, setInputText] = useState<string>(String(safeValue));
   const [isFocused, setIsFocused] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
   const [showTooltip, setShowTooltip] = useState(false);
 
   useEffect(() => {
@@ -101,13 +102,13 @@ export const SliderInput: React.FC<SliderInputProps> = ({
                 onClick={() => setShowTooltip((prev) => !prev)}
                 onMouseEnter={() => setShowTooltip(true)}
                 onMouseLeave={() => setShowTooltip(false)}
-                className="text-slate-400 hover:text-indigo-600 transition-colors focus:outline-none p-0.5"
+                className="text-slate-400 hover:text-indigo-600 cursor-pointer active:scale-[0.94] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded p-0.5"
                 aria-label="הסבר"
               >
                 <HelpCircle className="w-3.5 h-3.5" />
               </button>
               {showTooltip && (
-                <div className="absolute z-40 bottom-full right-0 mb-2 w-60 p-2.5 text-xs leading-relaxed text-slate-100 bg-slate-900 rounded-xl shadow-lg pointer-events-none">
+                <div className="animate-dropdown-in absolute z-40 bottom-full right-0 mb-2 w-60 p-2.5 text-xs leading-relaxed text-slate-100 bg-slate-900 rounded-xl shadow-lg pointer-events-none">
                   {tooltip}
                 </div>
               )}
@@ -131,10 +132,17 @@ export const SliderInput: React.FC<SliderInputProps> = ({
               setIsFocused(true);
               setInputText(String(safeValue));
             }}
+            onWheel={(e) => e.currentTarget.blur()}
             onChange={handleTextChange}
             onBlur={handleBlur}
-            className={`tabular-nums text-left font-semibold text-slate-900 bg-slate-50/70 hover:bg-white focus:bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500 transition-all ${
-              compact ? 'w-28 py-1 px-2.5 text-xs' : 'w-32 sm:w-36 py-1.5 px-3 text-sm'
+            className={`tabular-nums text-left font-semibold rounded-xl border focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-400 transition-all duration-150 ${
+              isDragging
+                ? 'border-indigo-400 bg-indigo-50/50 text-indigo-800 ring-2 ring-indigo-500/20'
+                : 'text-slate-900 bg-slate-50/70 hover:bg-white focus:bg-white border-slate-200'
+            } ${
+              compact
+                ? 'w-28 py-1 px-2.5 text-base sm:text-xs'
+                : 'w-32 sm:w-36 py-1.5 px-3 text-base sm:text-sm'
             } ${unitPadClass}`}
           />
           {unit && (
@@ -163,6 +171,10 @@ export const SliderInput: React.FC<SliderInputProps> = ({
           step={step}
           disabled={disabled}
           value={clampedValue}
+          onPointerDown={() => setIsDragging(true)}
+          onPointerUp={() => setIsDragging(false)}
+          onPointerCancel={() => setIsDragging(false)}
+          onBlur={() => setIsDragging(false)}
           onChange={(e) => onChange(Number(e.target.value))}
           className="fin-slider w-full"
           style={{

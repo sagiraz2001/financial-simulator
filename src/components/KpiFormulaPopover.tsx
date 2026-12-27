@@ -35,13 +35,16 @@ export const KpiFormulaPopover: React.FC<KpiFormulaPopoverProps> = ({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
     };
     document.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, true);
     };
   }, [open]);
 
@@ -52,7 +55,7 @@ export const KpiFormulaPopover: React.FC<KpiFormulaPopoverProps> = ({
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-label={`איך חושב: ${title}`}
-        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-colors ${
+        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold cursor-pointer active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all ${
           open
             ? 'bg-indigo-50 text-indigo-700'
             : 'text-slate-400 hover:text-indigo-600 hover:bg-slate-100'

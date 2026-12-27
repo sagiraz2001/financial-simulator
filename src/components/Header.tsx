@@ -23,6 +23,7 @@ import {
 import { ActiveTab, SavedScenario } from '../types/simulator';
 import { AuthUser } from '../hooks/useAuth';
 import { CloudSyncStatus } from '../lib/firestoreSync';
+import { SegmentedControl } from './SegmentedControl';
 
 interface HeaderProps {
   activeTab: ActiveTab;
@@ -120,11 +121,22 @@ export const Header: React.FC<HeaderProps> = ({
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [newScenarioName, setNewScenarioName] = useState('');
   const [avatarLoadError, setAvatarLoadError] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(false);
+  const [saveMorph, setSaveMorph] = useState(false);
+  const [updateMorph, setUpdateMorph] = useState(false);
+  const [exportMorph, setExportMorph] = useState(false);
 
   const scenarioRef = useRef<HTMLDivElement>(null);
   const mobileScenarioStripRef = useRef<HTMLButtonElement>(null);
   const exportRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onScroll = () => setIsScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     setAvatarLoadError(false);
@@ -166,6 +178,8 @@ export const Header: React.FC<HeaderProps> = ({
     if (!newScenarioName.trim()) return;
     onSaveScenario(newScenarioName);
     setNewScenarioName('');
+    setSaveMorph(true);
+    window.setTimeout(() => setSaveMorph(false), 1200);
   };
 
   const tabs: { id: ActiveTab; label: string; shortLabel: string; icon: React.ReactNode }[] = [
@@ -226,8 +240,14 @@ export const Header: React.FC<HeaderProps> = ({
   })();
 
   return (
-    <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
-      <div className="max-w-[1360px] mx-auto px-3 sm:px-5 lg:px-6">
+    <header
+      className={`no-print sticky top-0 z-30 bg-white/85 backdrop-blur-md border-b transition-[border-color,box-shadow] duration-200 ${
+        isScrolled
+          ? 'border-slate-200/90 shadow-[0_4px_16px_rgba(15,23,42,0.06)]'
+          : 'border-slate-200/70'
+      }`}
+    >
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8">
         <div className="relative h-16 flex items-center justify-between gap-1.5 min-[390px]:gap-2 lg:gap-3">
           {/* Right: Brand */}
           <div className="flex items-center gap-1.5 min-[390px]:gap-2 min-w-0 shrink-0">
@@ -241,61 +261,42 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </div>
 
-          {/* Center: Clean Segmented Pill Tabs (Desktop) */}
-          <nav
-            aria-label="ניווט ראשי"
-            className="hidden md:flex items-center gap-0.5 lg:gap-1 p-1 bg-slate-100/90 rounded-full border border-slate-200/60 shrink-0"
-          >
-            {tabs.map((tab) => {
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => onTabChange(tab.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 text-xs font-semibold rounded-full cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all whitespace-nowrap ${
-                    isActive
-                      ? 'bg-white text-indigo-700 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
-                  }`}
-                >
-                  {tab.icon}
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
+          {/* Center: Clean Sliding Pill Tabs (Desktop) */}
+          <nav aria-label="ניווט ראשי" className="hidden md:block shrink-0">
+            <SegmentedControl
+              ariaLabel="ניווט ראשי"
+              value={activeTab}
+              onChange={onTabChange}
+              trackRoundedClass="rounded-full"
+              pillRoundedClass="rounded-full"
+              buttonClassName="px-2.5 lg:px-3 py-1.5 text-xs"
+              options={tabs.map((tab) => ({
+                value: tab.id,
+                label: (
+                  <>
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                  </>
+                ),
+              }))}
+            />
           </nav>
 
           {/* Left: Global Nominal/Real Toggle + Active Scenario Pill + Scenarios + Export + Google Auth */}
           <div className="flex items-center gap-1 min-[390px]:gap-1.5 shrink-0">
             {/* Global Nominal / Real Purchasing Power Toggle (Desktop) */}
-            <div
-              className="hidden xl:inline-flex items-center p-1 bg-slate-100/90 rounded-xl border border-slate-200/70 shrink-0"
-              role="group"
-              aria-label="מצב תצוגת ערכים"
-            >
-              <button
-                type="button"
-                onClick={() => onToggleRealValues(false)}
-                className={`px-2 py-1 text-[11px] font-semibold rounded-lg cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all whitespace-nowrap ${
-                  !showRealValues
-                    ? 'bg-white text-indigo-700 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                נומינלי
-              </button>
-              <button
-                type="button"
-                onClick={() => onToggleRealValues(true)}
-                className={`px-2 py-1 text-[11px] font-semibold rounded-lg cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all whitespace-nowrap ${
-                  showRealValues
-                    ? 'bg-white text-indigo-700 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                ריאלי 2026
-              </button>
+            <div className="hidden xl:block shrink-0">
+              <SegmentedControl<'nominal' | 'real'>
+                ariaLabel="מצב תצוגת ערכים"
+                size="xs"
+                value={showRealValues ? 'real' : 'nominal'}
+                onChange={(val) => onToggleRealValues(val === 'real')}
+                buttonClassName="px-2 py-1 text-[11px]"
+                options={[
+                  { value: 'nominal', label: 'נומינלי' },
+                  { value: 'real', label: 'ריאלי 2026' },
+                ]}
+              />
             </div>
 
             {/* Dropdown 1: Active Scenario Pill + Scenarios Menu */}
@@ -313,17 +314,17 @@ export const Header: React.FC<HeaderProps> = ({
                     ? `תרחיש פעיל: ${activeScenarioName}${isActiveScenarioDirty ? ' (שונה)' : ''}`
                     : 'ללא תרחיש טעון — לחץ לטעינה או שמירה'
                 }
-                className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all whitespace-nowrap ${
+                className={`group hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all whitespace-nowrap ${
                   activeScenarioName
-                    ? 'bg-indigo-50/80 text-indigo-800 border-indigo-200/80 hover:bg-indigo-100/70'
-                    : 'bg-slate-50 text-slate-500 border-slate-200/80 hover:bg-slate-100/80 hover:text-slate-700'
+                    ? 'bg-indigo-50/80 text-indigo-800 border-indigo-200/80 hover:bg-indigo-100/70 hover:border-indigo-300'
+                    : 'bg-slate-50 text-slate-500 border-slate-200/80 hover:bg-slate-100/80 hover:border-slate-300 hover:text-slate-700'
                 }`}
               >
-                <span className="truncate max-w-[130px] lg:max-w-[165px]">
+                <span className="truncate max-w-[130px] lg:max-w-[180px]">
                   {activeScenarioName ? `תרחיש פעיל: ${activeScenarioName}` : 'ללא תרחיש טעון'}
                 </span>
                 {activeScenarioName && isActiveScenarioDirty && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
+                  <span className="animate-modal-card px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
                     (שונה)
                   </span>
                 )}
@@ -338,7 +339,7 @@ export const Header: React.FC<HeaderProps> = ({
                   setExportMenuOpen(false);
                   setUserMenuOpen(false);
                 }}
-                className="inline-flex items-center gap-1 px-1.5 min-[390px]:px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 hover:border-slate-300 border border-slate-200 rounded-xl cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-1.5 min-[390px]:px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 hover:border-slate-300 border border-slate-200 rounded-xl cursor-pointer active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all whitespace-nowrap"
               >
                 <FolderOpen className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                 <span className="hidden sm:inline">תרחישים</span>
@@ -350,7 +351,7 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
 
               {scenarioMenuOpen && (
-                <div className="animate-dropdown-in absolute left-0 right-0 top-full mt-1 sm:top-full sm:right-auto sm:left-0 sm:mt-2 sm:w-84 bg-white rounded-2xl border border-slate-200 shadow-xl p-3.5 z-50 space-y-3">
+                <div className="animate-dropdown-in origin-top-left absolute left-0 right-0 top-full mt-1 sm:top-full sm:right-auto sm:left-0 sm:mt-2 sm:w-84 bg-white rounded-2xl border border-slate-200 shadow-xl p-3.5 z-50 space-y-3">
                   <form onSubmit={handleSave} className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <label className="text-xs font-bold text-slate-700 block">
@@ -369,29 +370,51 @@ export const Header: React.FC<HeaderProps> = ({
                         placeholder='למשל: "מערבא שמרני"'
                         value={newScenarioName}
                         onChange={(e) => setNewScenarioName(e.target.value)}
-                        className="flex-1 text-base sm:text-xs px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
+                        className="flex-1 text-base sm:text-xs px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-400 transition-all"
                       />
                       <button
                         type="submit"
-                        disabled={!newScenarioName.trim()}
-                        className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 rounded-xl cursor-pointer transition-colors whitespace-nowrap"
+                        disabled={!newScenarioName.trim() && !saveMorph}
+                        className={`inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white rounded-xl cursor-pointer active:scale-[0.97] transition-all whitespace-nowrap ${
+                          saveMorph
+                            ? 'bg-emerald-600'
+                            : 'bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40'
+                        }`}
                       >
-                        <BookmarkPlus className="w-3.5 h-3.5" />
-                        שמור
+                        {saveMorph ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <BookmarkPlus className="w-3.5 h-3.5" />
+                        )}
+                        <span>{saveMorph ? 'נשמר' : 'שמור'}</span>
                       </button>
                     </div>
                   </form>
 
-                  {activeScenarioId && isActiveScenarioDirty && (
+                  {activeScenarioId && (isActiveScenarioDirty || updateMorph) && (
                     <button
                       type="button"
                       onClick={() => {
                         onUpdateActiveScenario();
+                        setUpdateMorph(true);
+                        window.setTimeout(() => setUpdateMorph(false), 1200);
                       }}
-                      className="w-full flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 rounded-xl cursor-pointer transition-colors"
+                      className={`w-full flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold border rounded-xl cursor-pointer active:scale-[0.97] transition-all ${
+                        updateMorph
+                          ? 'text-emerald-900 bg-emerald-50 border-emerald-200'
+                          : 'text-amber-900 bg-amber-50 hover:bg-amber-100 border-amber-200/80'
+                      }`}
                     >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>עדכן תרחיש פעיל (&quot;{activeScenarioName}&quot;)</span>
+                      {updateMorph ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {updateMorph
+                          ? 'התרחיש עודכן!'
+                          : `עדכן תרחיש פעיל ("${activeScenarioName}")`}
+                      </span>
                     </button>
                   )}
 
@@ -489,14 +512,18 @@ export const Header: React.FC<HeaderProps> = ({
                   setScenarioMenuOpen(false);
                   setUserMenuOpen(false);
                 }}
-                className="inline-flex items-center gap-1 px-1.5 min-[390px]:px-2 sm:px-3 py-1.5 sm:py-2 text-[11px] min-[390px]:text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all disabled:opacity-60 whitespace-nowrap"
+                className={`inline-flex items-center gap-1 px-1.5 min-[390px]:px-2 sm:px-3 py-1.5 sm:py-2 text-[11px] min-[390px]:text-xs font-semibold text-white rounded-xl shadow-xs cursor-pointer active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all disabled:opacity-60 whitespace-nowrap ${
+                  exportMorph ? 'bg-emerald-600' : 'bg-indigo-600 hover:bg-indigo-700'
+                }`}
               >
                 {isExporting ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : exportMorph ? (
+                  <Check className="w-3.5 h-3.5 shrink-0" />
                 ) : (
                   <Download className="w-3.5 h-3.5 shrink-0" />
                 )}
-                <span>ייצוא דוח</span>
+                <span>{exportMorph ? 'הורד!' : 'ייצוא דוח'}</span>
                 <ChevronDown
                   className={`w-3 h-3 text-indigo-200 shrink-0 transition-transform duration-150 ${
                     exportMenuOpen ? 'rotate-180' : ''
@@ -505,14 +532,16 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
 
               {exportMenuOpen && (
-                <div className="animate-dropdown-in absolute left-0 mt-2 w-64 max-w-[calc(100vw-24px)] bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 z-50 space-y-0.5">
+                <div className="animate-dropdown-in origin-top-left absolute left-0 mt-2 w-64 max-w-[calc(100vw-24px)] bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 z-50 space-y-0.5">
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       setExportMenuOpen(false);
-                      onExportExcel();
+                      await onExportExcel();
+                      setExportMorph(true);
+                      window.setTimeout(() => setExportMorph(false), 1200);
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 text-right text-xs font-medium text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 rounded-xl cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 transition-colors"
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 text-right text-xs font-medium text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 rounded-xl cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 transition-all"
                   >
                     <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
                     <div>
@@ -522,11 +551,13 @@ export const Header: React.FC<HeaderProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       setExportMenuOpen(false);
-                      onExportPdf();
+                      await onExportPdf();
+                      setExportMorph(true);
+                      window.setTimeout(() => setExportMorph(false), 1200);
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 text-right text-xs font-medium text-slate-700 hover:bg-indigo-50 hover:text-indigo-800 rounded-xl cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-colors"
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 text-right text-xs font-medium text-slate-700 hover:bg-indigo-50 hover:text-indigo-800 rounded-xl cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all"
                   >
                     <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
                     <div>
@@ -540,7 +571,7 @@ export const Header: React.FC<HeaderProps> = ({
                       setExportMenuOpen(false);
                       onPrintPdf();
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 text-right text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-xl cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-colors"
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 text-right text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-xl cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all"
                   >
                     <Printer className="w-4 h-4 text-slate-500 shrink-0" />
                     <div>
@@ -554,7 +585,15 @@ export const Header: React.FC<HeaderProps> = ({
 
             {/* Auth Control: Google Sign-In / Signed-In Avatar + Sync Dropdown */}
             <div className="relative shrink-0" ref={userRef}>
-              {user ? (
+              {authLoading && isFirebaseConfigured ? (
+                <div
+                  aria-label="טוען פרטי חשבון"
+                  className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-full border border-slate-200/80 bg-slate-50"
+                >
+                  <span className="w-6 h-6 rounded-full bg-slate-200 animate-pulse" />
+                  <span className="hidden sm:inline w-12 h-3 rounded bg-slate-200 animate-pulse" />
+                </div>
+              ) : user ? (
                 <>
                   <button
                     type="button"
@@ -566,7 +605,7 @@ export const Header: React.FC<HeaderProps> = ({
                       setScenarioMenuOpen(false);
                       setExportMenuOpen(false);
                     }}
-                    className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 hover:border-slate-300 border border-slate-200 rounded-full cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 hover:border-slate-300 border border-slate-200 rounded-full cursor-pointer active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all whitespace-nowrap"
                   >
                     <span className="relative inline-flex shrink-0">
                       {user.photoURL && !avatarLoadError ? (
@@ -610,7 +649,7 @@ export const Header: React.FC<HeaderProps> = ({
                   {userMenuOpen && (
                     <div
                       role="menu"
-                      className="animate-dropdown-in absolute left-0 mt-2 w-64 max-w-[calc(100vw-24px)] bg-white rounded-2xl border border-slate-200 shadow-xl p-3 z-50 space-y-2.5"
+                      className="animate-dropdown-in origin-top-left absolute left-0 mt-2 w-64 max-w-[calc(100vw-24px)] bg-white rounded-2xl border border-slate-200 shadow-xl p-3 z-50 space-y-2.5"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         {user.photoURL && !avatarLoadError ? (
@@ -656,7 +695,7 @@ export const Header: React.FC<HeaderProps> = ({
                             onClick={() => {
                               onRetrySync();
                             }}
-                            className="w-full flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-xl transition-colors"
+                            className="w-full flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-xl cursor-pointer active:scale-[0.97] transition-all"
                           >
                             <RotateCcw className="w-3 h-3" />
                             <span>נסה לסנכרן שוב</span>
@@ -671,7 +710,7 @@ export const Header: React.FC<HeaderProps> = ({
                             setUserMenuOpen(false);
                             onSignOut();
                           }}
-                          className="w-full flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-slate-600 hover:text-rose-700 hover:bg-rose-50/70 rounded-xl transition-colors"
+                          className="w-full flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-slate-600 hover:text-rose-700 hover:bg-rose-50/70 rounded-xl cursor-pointer active:scale-[0.97] transition-all"
                         >
                           <LogOut className="w-3.5 h-3.5" />
                           <span>התנתק</span>
@@ -690,10 +729,10 @@ export const Header: React.FC<HeaderProps> = ({
                       ? 'סנכרון ענן מושבת (הגדרות Firebase לא הוזנו בסביבה זו)'
                       : 'התחבר עם Google לסנכרון תרחישים בין מכשירים'
                   }
-                  className={`inline-flex items-center gap-1 min-[390px]:gap-1.5 px-1.5 min-[390px]:px-2 sm:px-2.5 py-1.5 sm:py-2 text-[11px] min-[390px]:text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1 min-[390px]:gap-1.5 px-1.5 min-[390px]:px-2 sm:px-2.5 py-1.5 sm:py-2 text-[11px] min-[390px]:text-xs font-semibold rounded-xl border transition-all whitespace-nowrap ${
                     !isFirebaseConfigured
                       ? 'text-slate-400 bg-slate-50 border-slate-200/80 opacity-65 cursor-not-allowed'
-                      : 'text-slate-700 bg-white hover:bg-slate-50 border-slate-200 shadow-2xs disabled:opacity-60'
+                      : 'text-slate-700 bg-white hover:bg-slate-50 hover:border-slate-300 border-slate-200 shadow-2xs cursor-pointer active:scale-[0.97] disabled:opacity-60'
                   }`}
                 >
                   {isSigningIn ? (
@@ -711,45 +750,38 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Compact Sub-bar for Mobile Tabs + Global Nominal/Real Toggle on < xl */}
         <div className="xl:hidden pb-2.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
-          <div className="md:hidden grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl">
-            {tabs.map((tab) => {
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => onTabChange(tab.id)}
-                  className={`flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold rounded-lg transition-all whitespace-nowrap ${
-                    isActive ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600'
-                  }`}
-                >
-                  {tab.icon}
-                  <span>{tab.shortLabel}</span>
-                </button>
-              );
-            })}
+          <div className="md:hidden">
+            <SegmentedControl
+              ariaLabel="ניווט מובייל"
+              fullWidth
+              value={activeTab}
+              onChange={onTabChange}
+              buttonClassName="py-2 px-2 text-xs"
+              options={tabs.map((tab) => ({
+                value: tab.id,
+                label: (
+                  <>
+                    {tab.icon}
+                    <span>{tab.shortLabel}</span>
+                  </>
+                ),
+              }))}
+            />
           </div>
 
-          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl sm:w-auto">
-            <button
-              type="button"
-              onClick={() => onToggleRealValues(false)}
-              className={`px-3 py-1.5 text-[11px] font-semibold rounded-lg transition-all whitespace-nowrap ${
-                !showRealValues ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              ערכים נומינליים
-            </button>
-            <button
-              type="button"
-              onClick={() => onToggleRealValues(true)}
-              className={`px-3 py-1.5 text-[11px] font-semibold rounded-lg transition-all whitespace-nowrap ${
-                showRealValues ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              כוח קנייה 2026 (ריאלי)
-            </button>
-          </div>
+          <SegmentedControl<'nominal' | 'real'>
+            ariaLabel="מצב תצוגת ערכים במובייל"
+            fullWidth
+            size="xs"
+            className="sm:w-auto"
+            value={showRealValues ? 'real' : 'nominal'}
+            onChange={(val) => onToggleRealValues(val === 'real')}
+            buttonClassName="px-3 py-1.5 text-[11px]"
+            options={[
+              { value: 'nominal', label: 'ערכים נומינליים' },
+              { value: 'real', label: 'כוח קנייה 2026 (ריאלי)' },
+            ]}
+          />
         </div>
 
         {/* Mobile Active Scenario Status Strip (< 768px) */}
@@ -762,10 +794,10 @@ export const Header: React.FC<HeaderProps> = ({
               setExportMenuOpen(false);
               setUserMenuOpen(false);
             }}
-            className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer active:scale-[0.99] transition-all ${
+            className={`group w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer active:scale-[0.98] transition-all ${
               activeScenarioName
-                ? 'bg-indigo-50/80 text-indigo-900 border-indigo-200/80'
-                : 'bg-slate-50 text-slate-600 border-slate-200/80'
+                ? 'bg-indigo-50/80 text-indigo-900 border-indigo-200/80 hover:border-indigo-300'
+                : 'bg-slate-50 text-slate-600 border-slate-200/80 hover:border-slate-300'
             }`}
           >
             <div className="flex items-center gap-1.5 min-w-0">
@@ -774,7 +806,7 @@ export const Header: React.FC<HeaderProps> = ({
                 {activeScenarioName ? `תרחיש פעיל: ${activeScenarioName}` : 'ללא תרחיש טעון'}
               </span>
               {activeScenarioName && isActiveScenarioDirty && (
-                <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
+                <span className="animate-modal-card px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
                   (שונה)
                 </span>
               )}
@@ -782,7 +814,7 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 shrink-0">
               <span>החלף / טען</span>
               <ChevronDown
-                className={`w-3 h-3 transition-transform duration-150 ${
+                className={`w-3 h-3 transition-transform duration-150 group-hover:translate-y-0.5 ${
                   scenarioMenuOpen ? 'rotate-180' : ''
                 }`}
               />

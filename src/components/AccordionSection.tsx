@@ -61,16 +61,19 @@ export const AccordionSection: React.FC<AccordionSectionProps> = ({
       </button>
 
       <div
-        className={`grid transition-[grid-template-rows] duration-200 ease-out ${
+        className={`grid transition-[grid-template-rows] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
           isOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
         }`}
       >
         <div className="overflow-hidden min-h-0">
-          {isOpen && (
-            <div className="px-5 pb-5 pt-3 border-t border-slate-100 space-y-5">
-              {children}
-            </div>
-          )}
+          <div
+            className={`px-5 pb-5 pt-3 border-t border-slate-100 space-y-5 transition-opacity duration-200 ${
+              isOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
+            }`}
+            aria-hidden={!isOpen}
+          >
+            {children}
+          </div>
         </div>
       </div>
     </div>

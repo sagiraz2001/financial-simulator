@@ -20,7 +20,7 @@ import {
   RISK_PROFILES,
   TaxTrack,
 } from '../../types/simulator';
-import { deflateToToday, formatCompactILS, formatILS } from '../formatters';
+import { deflateToToday, formatCompactILS, formatILS, formatPercent } from '../formatters';
 import {
   calcSpitzerPMT,
   calculateAnnualizedIRR,
@@ -938,9 +938,12 @@ describe('4-Agent Financial Math, Tax & SSOT Audit Suite', () => {
       expect(highSurplusRoi.totalRoiPercent).toBeLessThan(300);
       expect(highSurplusRoi.totalRoiPercent).toBeGreaterThan(50);
 
-      // 9. Formatter safety guards
+      // 9. Formatter safety guards & BiDi LRI/PDI isolation
       expect(formatILS(Number.NaN)).toBe('—');
-      expect(formatCompactILS(999_500)).toBe('1.00M ₪');
+      expect(formatCompactILS(999_500)).toBe('\u20661.00M ₪\u2069');
+      expect(formatILS(-177_279, true)).toBe('\u2066−177,279 ₪\u2069');
+      expect(formatILS(364_690, true)).toBe('\u2066+364,690 ₪\u2069');
+      expect(formatPercent(-5.4)).toBe('\u2066−5.4%\u2069');
       expect(Number.isFinite(deflateToToday(100_000, 6, -150, true))).toBe(true);
     });
 

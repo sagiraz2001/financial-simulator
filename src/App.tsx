@@ -23,6 +23,7 @@ export const App: React.FC = () => {
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const hasInteractedTabRef = useRef(false);
 
   const pdfTemplateRef = useRef<HTMLDivElement>(null);
   const chartsSectionRef = useRef<HTMLDivElement>(null);
@@ -31,7 +32,7 @@ export const App: React.FC = () => {
     setToast({ type, message });
     window.setTimeout(() => {
       setToast((prev) => (prev?.message === message ? null : prev));
-    }, 3500);
+    }, 2500);
   }, []);
 
   const handleAuthError = useCallback(
@@ -182,7 +183,10 @@ export const App: React.FC = () => {
     <div className="min-h-screen flex flex-col bg-slate-50/80 text-slate-900">
       <Header
         activeTab={activeTab}
-        onTabChange={(tab) => updateViewState({ activeTab: tab })}
+        onTabChange={(tab) => {
+          hasInteractedTabRef.current = true;
+          updateViewState({ activeTab: tab });
+        }}
         showRealValues={state.showRealValues}
         onToggleRealValues={setShowRealValues}
         annualInflation={state.investment.annualInflation}
@@ -211,7 +215,7 @@ export const App: React.FC = () => {
         onSignOut={handleSignOutWithFlush}
       />
 
-      <main className="no-print flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-6 pb-24 lg:pb-8">
+      <main className="no-print flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-8">
         {user && pendingLocalMigration && (
           <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-indigo-50/90 border border-indigo-200/80 text-xs text-indigo-950">
             <div className="flex items-start sm:items-center gap-2.5">
@@ -228,7 +232,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={migrateLocalToCloud}
-                className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all whitespace-nowrap"
+                className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all whitespace-nowrap"
               >
                 שמור לענן
               </button>
@@ -236,7 +240,7 @@ export const App: React.FC = () => {
                 type="button"
                 onClick={dismissLocalMigration}
                 aria-label="התעלם מהעלאת נתונים מקומיים"
-                className="p-1.5 rounded-lg text-indigo-700 hover:bg-indigo-100 cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all"
+                className="p-1.5 rounded-lg text-indigo-700 hover:bg-indigo-100 cursor-pointer active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -244,7 +248,7 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        <div key={activeTab} className="animate-tab-in">
+        <div key={activeTab} className={hasInteractedTabRef.current ? 'animate-tab-in' : ''}>
           {activeTab === 'realEstate' && (
             <RealEstateTab
               inputs={state.realEstate}
@@ -322,7 +326,8 @@ export const App: React.FC = () => {
         <div
           role="status"
           aria-live="polite"
-          className="no-print fixed bottom-18 lg:bottom-5 left-4 z-50 max-w-[calc(100vw-32px)] flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-semibold bg-white border-slate-200 text-slate-800"
+          style={{ marginBottom: 'env(safe-area-inset-bottom)' }}
+          className="animate-toast-in no-print fixed bottom-[76px] lg:bottom-5 left-4 z-50 max-w-[calc(100vw-32px)] flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-semibold bg-white/95 backdrop-blur-sm border-slate-200 text-slate-800"
         >
           {toast.type === 'success' ? (
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />

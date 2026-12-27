@@ -95,30 +95,33 @@ export function formatHebrewMonthYear(ym: string, shortYear = true): string {
   return `${monthName} ${yearLabel}`;
 }
 
+const LRI = '\u2066';
+const PDI = '\u2069';
+
 export function formatILS(value: number, showSign = false): string {
   if (!Number.isFinite(value)) return '—';
   const rounded = Math.round(value);
   const absFormatted = currencyFormatter.format(Math.abs(rounded));
   if (rounded < 0) {
-    return `-${absFormatted} ₪`;
+    return `${LRI}−${absFormatted} ₪${PDI}`;
   }
   if (showSign && rounded > 0) {
-    return `+${absFormatted} ₪`;
+    return `${LRI}+${absFormatted} ₪${PDI}`;
   }
-  return `${absFormatted} ₪`;
+  return `${LRI}${absFormatted} ₪${PDI}`;
 }
 
-export function formatCompactILS(value: number): string {
+export function formatCompactILS(value: number, showSign = false): string {
   if (!Number.isFinite(value)) return '—';
   const abs = Math.abs(value);
-  const sign = value < 0 ? '-' : '';
+  const sign = value < 0 ? '−' : showSign && value > 0 ? '+' : '';
   if (abs >= 999_500) {
-    return `${sign}${(abs / 1_000_000).toFixed(2)}M ₪`;
+    return `${LRI}${sign}${(abs / 1_000_000).toFixed(2)}M ₪${PDI}`;
   }
   if (abs >= 1_000) {
-    return `${sign}${Math.round(abs / 1_000)}K ₪`;
+    return `${LRI}${sign}${Math.round(abs / 1_000)}K ₪${PDI}`;
   }
-  return `${sign}${Math.round(abs)} ₪`;
+  return `${LRI}${sign}${Math.round(abs)} ₪${PDI}`;
 }
 
 export function formatNumber(value: number): string {
@@ -129,7 +132,8 @@ export function formatNumber(value: number): string {
 export function formatPercent(value: number, decimals: 1 | 2 = 1): string {
   if (!Number.isFinite(value)) return '—';
   const f = decimals === 2 ? decimalFormatter2 : decimalFormatter1;
-  return `${f.format(value)}%`;
+  const sign = value < 0 ? '−' : '';
+  return `${LRI}${sign}${f.format(Math.abs(value))}%${PDI}`;
 }
 
 export function formatDateISO(date: Date = new Date()): string {

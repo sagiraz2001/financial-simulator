@@ -33,6 +33,7 @@ import { MethodologyDrawer } from './MethodologyDrawer';
 import { DeductionReceiptLine, NetProfitDisclaimer } from './NetProfitDisclaimer';
 import { ResetDefaultButton } from './ResetDefaultButton';
 import { ChartScrubBar, useIsMobileViewport } from './ChartScrubBar';
+import { SegmentedControl } from './SegmentedControl';
 
 interface InvestmentTabProps {
   inputs: InvestmentInputs;
@@ -290,7 +291,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                   {stepUps.map((rule) => (
                     <div
                       key={rule.id}
-                      className="p-2.5 rounded-xl bg-white border border-slate-200/80 space-y-2 text-xs"
+                      className="animate-tab-in p-2.5 rounded-xl bg-white border border-slate-200/80 space-y-2 text-xs"
                     >
                       <div className="flex items-center justify-between gap-1.5">
                         <div className="flex items-center gap-1.5">
@@ -308,7 +309,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                                 timingValue: Math.min(maxVal, nextType === 'year' ? 2 : 13),
                               });
                             }}
-                            className="text-[11px] font-semibold border border-slate-200 rounded-lg px-1.5 py-1 bg-slate-50"
+                            className="text-base sm:text-[11px] font-semibold border border-slate-200 rounded-lg px-1.5 py-1 bg-slate-50"
                           >
                             <option value="year">שנה</option>
                             <option value="month">חודש</option>
@@ -322,6 +323,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                                 : inputs.horizonYears * 12
                             }
                             value={rule.timingValue}
+                            onWheel={(e) => e.currentTarget.blur()}
                             onChange={(e) => {
                               const maxVal =
                                 rule.timingType === 'year'
@@ -331,7 +333,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                                 timingValue: Math.min(maxVal, Math.max(1, Number(e.target.value) || 1)),
                               });
                             }}
-                            className="w-14 text-[11px] font-bold text-center border border-slate-200 rounded-lg py-1 tabular-nums"
+                            className="w-14 text-base sm:text-[11px] font-bold text-center border border-slate-200 rounded-lg py-1 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-400 transition-all"
                           />
                         </div>
 
@@ -339,37 +341,24 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                           type="button"
                           onClick={() => deleteStepUpRule(rule.id)}
                           aria-label="מחק מדרגת הפקדה"
-                          className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                          className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer active:scale-[0.94] transition-all"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
 
                       <div className="flex items-center justify-between gap-2">
-                        <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-100 rounded-lg shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => updateStepUpRule(rule.id, { mode: 'add' })}
-                            className={`px-2 py-1 text-[11px] font-semibold rounded-md ${
-                              rule.mode === 'add'
-                                ? 'bg-white text-indigo-700 shadow-2xs'
-                                : 'text-slate-600'
-                            }`}
-                          >
-                            תוספת (+₪)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateStepUpRule(rule.id, { mode: 'set' })}
-                            className={`px-2 py-1 text-[11px] font-semibold rounded-md ${
-                              rule.mode === 'set'
-                                ? 'bg-white text-indigo-700 shadow-2xs'
-                                : 'text-slate-600'
-                            }`}
-                          >
-                            קבע סכום (=₪)
-                          </button>
-                        </div>
+                        <SegmentedControl<'add' | 'set'>
+                          ariaLabel="מצב מדרגת הפקדה"
+                          size="xs"
+                          value={rule.mode}
+                          onChange={(m) => updateStepUpRule(rule.id, { mode: m })}
+                          buttonClassName="px-2 py-1 text-[11px]"
+                          options={[
+                            { value: 'add', label: 'תוספת (+₪)' },
+                            { value: 'set', label: 'קבע סכום (=₪)' },
+                          ]}
+                        />
 
                         <div className="flex items-center gap-1">
                           <button
@@ -379,7 +368,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                                 amount: Math.max(0, rule.amount - 250),
                               })
                             }
-                            className="w-6 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
+                            className="w-6 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer active:scale-[0.94] transition-all"
                           >
                             -
                           </button>
@@ -388,6 +377,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                             min={0}
                             step={250}
                             value={rule.amount}
+                            onWheel={(e) => e.currentTarget.blur()}
                             onChange={(e) => {
                               const parsed = Number(e.target.value);
                               const safe = Number.isFinite(parsed)
@@ -395,7 +385,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                                 : 0;
                               updateStepUpRule(rule.id, { amount: safe });
                             }}
-                            className="w-20 text-xs font-bold text-left px-2 py-1 border border-slate-200 rounded-lg tabular-nums"
+                            className="w-20 text-base sm:text-xs font-bold text-left px-2 py-1 border border-slate-200 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-400 transition-all"
                           />
                           <button
                             type="button"
@@ -512,7 +502,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                     selectRiskProfile(e.target.value as RiskProfileId);
                   }
                 }}
-                className={`w-full text-xs font-semibold rounded-xl border px-3 py-2 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/25 ${
+                className={`w-full text-base sm:text-xs font-semibold rounded-xl border px-3 py-2 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/25 ${
                   isSecondaryActive
                     ? 'bg-indigo-50/75 border-indigo-400 text-indigo-900'
                     : 'bg-slate-50/70 border-slate-200 text-slate-600'
@@ -787,7 +777,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
         {/* LEFT COLUMN: Sticky Dashboard (60%) */}
         <div
           ref={chartsSectionRef}
-          className="lg:col-span-7 space-y-5 lg:sticky lg:top-20"
+          className="lg:col-span-7 space-y-5 lg:sticky lg:top-[84px] lg:max-h-[calc(100vh-96px)] lg:overflow-y-auto fin-scroll lg:pl-1"
         >
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-6 space-y-3.5">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -796,7 +786,10 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                   שווי תיק נטו בכיס אחרי מס ועמלות ({inputs.horizonYears} שנים • {activePreset?.shortLabel}
                   {showRealValues ? ' • ריאלי 2026' : ''})
                 </div>
-                <div className="text-3xl sm:text-4xl font-extrabold text-indigo-700 tabular-nums tracking-tight mt-1">
+                <div
+                  key={`${showRealValues}-${inputs.riskProfile}-${inputs.taxTrack}-${Math.round(displayNetFinal)}`}
+                  className="animate-kpi-pulse inline-block px-1 -mx-1 text-3xl sm:text-4xl font-extrabold text-indigo-700 tabular-nums tracking-tight mt-1"
+                >
                   {formatILS(displayNetFinal)}
                 </div>
                 <p className="text-xs sm:text-sm text-slate-500 mt-1.5 tabular-nums">
@@ -932,30 +925,20 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 </p>
               </div>
 
-              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl shrink-0">
-                {(
-                  [
-                    { id: 'growth', label: 'צמיחת הון' },
-                    { id: 'risk', label: 'טווח סיכון' },
-                    { id: 'table', label: 'פירוט שנתי' },
-                  ] as { id: InvChartView; label: string }[]
-                ).map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => setChartView(v.id)}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all ${
-                      chartView === v.id
-                        ? 'bg-white text-indigo-700 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
-                    }`}
-                  >
-                    {v.label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl<InvChartView>
+                ariaLabel="תצוגת גרף שוק ההון"
+                value={chartView}
+                onChange={setChartView}
+                className="shrink-0"
+                options={[
+                  { value: 'growth', label: 'צמיחת הון' },
+                  { value: 'risk', label: 'טווח סיכון' },
+                  { value: 'table', label: 'פירוט שנתי' },
+                ]}
+              />
             </div>
 
+            <div key={chartView} className="animate-tab-in">
             {chartView === 'growth' && (
               <div className="space-y-3">
                 {(() => {
@@ -1296,6 +1279,7 @@ export const InvestmentTab: React.FC<InvestmentTabProps> = ({
                 </div>
               </div>
             )}
+            </div>
           </div>
         </div>
       </div>

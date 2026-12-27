@@ -58,6 +58,7 @@ import { DeductionReceiptLine, NetProfitDisclaimer } from './NetProfitDisclaimer
 import { ResetDefaultButton } from './ResetDefaultButton';
 import { KpiFormulaPopover } from './KpiFormulaPopover';
 import { ChartScrubBar, useIsMobileViewport } from './ChartScrubBar';
+import { SegmentedControl } from './SegmentedControl';
 
 interface RealEstateTabProps {
   inputs: RealEstateInputs;
@@ -543,6 +544,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                       step={1}
                       dir="ltr"
                       value={inputs.apartmentBuiltSqm}
+                      onWheel={(e) => e.currentTarget.blur()}
                       onChange={(e) => {
                         const parsed = Number(e.target.value);
                         if (!Number.isFinite(parsed)) return;
@@ -554,7 +556,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                           Math.min(220, Math.max(60, Math.round(inputs.apartmentBuiltSqm || 60)))
                         )
                       }
-                      className="w-full text-xs font-bold tabular-nums px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-left focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
+                      className="w-full text-base sm:text-xs font-bold tabular-nums px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-left focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
                     />
                   </div>
                   <div className="space-y-1">
@@ -572,6 +574,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                       step={1}
                       dir="ltr"
                       value={inputs.apartmentBalconySqm}
+                      onWheel={(e) => e.currentTarget.blur()}
                       onChange={(e) => {
                         const parsed = Number(e.target.value);
                         if (!Number.isFinite(parsed)) return;
@@ -583,7 +586,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                           Math.min(100, Math.max(0, Math.round(inputs.apartmentBalconySqm || 0)))
                         )
                       }
-                      className="w-full text-xs font-bold tabular-nums px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-left focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
+                      className="w-full text-base sm:text-xs font-bold tabular-nums px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-left focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
                     />
                   </div>
                 </div>
@@ -594,46 +597,34 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     <label className="text-[11px] font-semibold text-slate-700 block">
                       מספר חניות
                     </label>
-                    <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100/90 rounded-xl">
-                      {[0, 1, 2].map((p) => (
-                        <button
-                          key={p}
-                          type="button"
-                          onClick={() => update('apartmentParkingSpots', p)}
-                          className={`py-1 text-[11px] font-semibold rounded-lg tabular-nums cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all ${
-                            inputs.apartmentParkingSpots === p
-                              ? 'bg-white text-indigo-700 shadow-sm'
-                              : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
-                          }`}
-                        >
-                          {p}
-                        </button>
-                      ))}
-                    </div>
+                    <SegmentedControl
+                      ariaLabel="מספר חניות"
+                      size="xs"
+                      fullWidth
+                      value={inputs.apartmentParkingSpots}
+                      onChange={(val) => update('apartmentParkingSpots', val)}
+                      options={[
+                        { value: 0, label: '0' },
+                        { value: 1, label: '1' },
+                        { value: 2, label: '2' },
+                      ]}
+                    />
                   </div>
                   <div className="space-y-1">
                     <label className="text-[11px] font-semibold text-slate-700 block">
                       מחסן
                     </label>
-                    <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100/90 rounded-xl">
-                      {[
-                        { val: true, label: 'כן' },
-                        { val: false, label: 'לא' },
-                      ].map((opt) => (
-                        <button
-                          key={String(opt.val)}
-                          type="button"
-                          onClick={() => update('apartmentHasStorage', opt.val)}
-                          className={`py-1 text-[11px] font-semibold rounded-lg cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all ${
-                            inputs.apartmentHasStorage === opt.val
-                              ? 'bg-white text-indigo-700 shadow-sm'
-                              : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
+                    <SegmentedControl
+                      ariaLabel="מחסן"
+                      size="xs"
+                      fullWidth
+                      value={inputs.apartmentHasStorage ? 'yes' : 'no'}
+                      onChange={(val) => update('apartmentHasStorage', val === 'yes')}
+                      options={[
+                        { value: 'yes', label: 'כן' },
+                        { value: 'no', label: 'לא' },
+                      ]}
+                    />
                   </div>
                 </div>
               </div>
@@ -670,27 +661,18 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(
-                      [
-                        { id: 'family', label: 'עזרה משפחתית (0% — במכירה)' },
-                        { id: 'loan', label: 'הלוואה משלימה (בנק / השתלמות)' },
-                      ] as { id: GapFundingMode; label: string }[]
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => update('gapFundingMode', opt.id)}
-                        className={`py-2 px-2 text-[11px] font-semibold rounded-lg border transition-all ${
-                          inputs.gapFundingMode === opt.id
-                            ? 'bg-white text-indigo-700 border-indigo-400 shadow-2xs'
-                            : 'bg-amber-50/40 text-amber-900 border-amber-200 hover:bg-white/70'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
+                  <SegmentedControl
+                    ariaLabel="מימון גישור 45 יום"
+                    size="xs"
+                    fullWidth
+                    buttonClassName="!whitespace-normal text-center leading-tight"
+                    value={inputs.gapFundingMode}
+                    onChange={(val) => update('gapFundingMode', val)}
+                    options={[
+                      { value: 'family' as GapFundingMode, label: 'עזרה משפחתית (0% — במכירה)' },
+                      { value: 'loan' as GapFundingMode, label: 'הלוואה משלימה (בנק / השתלמות)' },
+                    ]}
+                  />
 
                   {inputs.gapFundingMode === 'loan' && (
                     <div className="grid grid-cols-2 gap-2.5 pt-1 bg-white/80 p-2.5 rounded-lg border border-amber-200/70">
@@ -721,7 +703,9 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                           min={0}
                           max={12}
                           step={0.25}
+                          dir="ltr"
                           value={inputs.gapLoanInterestRate}
+                          onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => {
                             const parsed = Number(e.target.value);
                             const safe = Number.isFinite(parsed)
@@ -729,7 +713,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                               : 0;
                             update('gapLoanInterestRate', safe);
                           }}
-                          className="w-full text-xs font-bold px-2 py-1 border border-slate-200 rounded-lg bg-white text-left"
+                          className="w-full text-base sm:text-xs font-bold tabular-nums px-2 py-1 border border-slate-200 rounded-lg bg-white text-left focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
                         />
                       </div>
                       <div className="space-y-1">
@@ -757,14 +741,16 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                           min={1}
                           max={10}
                           step={1}
+                          dir="ltr"
                           value={inputs.gapLoanTermYears}
+                          onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) =>
                             update(
                               'gapLoanTermYears',
                               Math.min(10, Math.max(1, Number(e.target.value) || 1))
                             )
                           }
-                          className="w-full text-xs font-bold px-2 py-1 border border-slate-200 rounded-lg bg-white text-left"
+                          className="w-full text-base sm:text-xs font-bold tabular-nums px-2 py-1 border border-slate-200 rounded-lg bg-white text-left focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
                         />
                       </div>
                       <div className="col-span-2 text-[11px] text-indigo-800 font-semibold">
@@ -816,27 +802,17 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                   </span>
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
-                {(
-                  [
-                    { id: 'partial', label: 'גרייס חלקי (ריבית בלבד)' },
-                    { id: 'none', label: 'ללא גרייס (שפיצר מלא)' },
-                  ] as { id: GraceMode; label: string }[]
-                ).map((g) => (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => update('graceMode', g.id)}
-                    className={`py-2 px-2 text-xs font-semibold rounded-lg transition-all ${
-                      inputs.graceMode === g.id
-                        ? 'bg-white text-indigo-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {g.label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                ariaLabel="מסלול גרייס בזמן הבנייה"
+                size="sm"
+                fullWidth
+                value={inputs.graceMode === 'full' ? 'partial' : inputs.graceMode}
+                onChange={(val) => update('graceMode', val)}
+                options={[
+                  { value: 'partial' as GraceMode, label: 'גרייס חלקי (ריבית בלבד)' },
+                  { value: 'none' as GraceMode, label: 'ללא גרייס (שפיצר מלא)' },
+                ]}
+              />
             </div>
 
             {/* Signing-Day Liquid Cash Cushion */}
@@ -1036,7 +1012,9 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                           min={0}
                           max={100}
                           step={1}
+                          dir="ltr"
                           value={ms.percentage}
+                          onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => {
                             const parsed = Number(e.target.value);
                             const safe = Number.isFinite(parsed)
@@ -1044,7 +1022,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                               : 0;
                             updateMilestone(ms.id, { percentage: safe });
                           }}
-                          className="w-full border border-slate-200 rounded-lg px-1.5 py-1 text-[11px] text-left tabular-nums"
+                          className="w-full border border-slate-200 rounded-lg px-1.5 py-1 text-base sm:text-[11px] text-left tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500"
                         />
                         <span className="text-slate-400">%</span>
                       </div>
@@ -2075,7 +2053,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
         {/* LEFT COLUMN: Calm 2-Tier Sticky Dashboard (60%) */}
         <div
           ref={chartsSectionRef}
-          className="lg:col-span-7 space-y-5 lg:sticky lg:top-20"
+          className="lg:col-span-7 space-y-5 lg:sticky lg:top-[84px] lg:max-h-[calc(100vh-96px)] lg:overflow-y-auto fin-scroll lg:pl-1"
         >
           {/* TIER 1: Hero Summary Card */}
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-6 space-y-4">
@@ -2086,7 +2064,8 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                   {showRealValues ? ' • ריאלי 2026' : ''})
                 </div>
                 <div
-                  className={`text-3xl sm:text-4xl font-extrabold tabular-nums tracking-tight mt-1 ${
+                  key={`${Math.round(displayNetProfit)}-${showRealValues}`}
+                  className={`text-3xl sm:text-4xl font-extrabold tabular-nums tracking-tight mt-1 animate-kpi-pulse ${
                     displayNetProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
                   }`}
                 >
@@ -2147,7 +2126,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                   </span>
                 ) : (
                   <span className="text-emerald-700">
-                    סופג עד {formatPercent(summary.safetyMarginPercent)}- ירידה במחיר המכירה לפני
+                    סופג עד {formatPercent(-summary.safetyMarginPercent)} ירידה במחיר המכירה לפני
                     הפסד
                   </span>
                 )}
@@ -2287,7 +2266,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                   {formatPercent(summary.dtiPercent)}
                 </span>
                 <span
-                  className={`px-1.5 py-0.5 text-[10px] font-bold rounded-md ${dtiConfig.pillClass}`}
+                  className={`px-1.5 py-0.5 text-[10px] font-bold rounded-md whitespace-nowrap ${dtiConfig.pillClass}`}
                 >
                   {dtiConfig.badge}
                 </span>
@@ -2328,30 +2307,23 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 sm:flex sm:items-center gap-1 p-1 bg-slate-100/90 rounded-xl w-full sm:w-auto">
-                {(
-                  [
-                    { id: 'cashflow', label: 'תזרים חודשי' },
-                    { id: 'breakdown', label: 'פירוק רווח' },
-                    { id: 'tranches', label: 'לוח תשלומים' },
-                    { id: 'holdVsSell', label: 'המשך החזקה' },
-                  ] as { id: ReChartView; label: string }[]
-                ).map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => setChartView(v.id)}
-                    className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all ${
-                      chartView === v.id
-                        ? 'bg-white text-indigo-700 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
-                    }`}
-                  >
-                    {v.label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                ariaLabel="תצוגת גרף נדל״ן"
+                size="sm"
+                className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto"
+                buttonClassName="justify-center"
+                value={chartView}
+                onChange={(val) => setChartView(val)}
+                options={[
+                  { value: 'cashflow' as RealEstateChartView, label: 'תזרים חודשי' },
+                  { value: 'breakdown' as RealEstateChartView, label: 'פירוק רווח' },
+                  { value: 'tranches' as RealEstateChartView, label: 'לוח תשלומים' },
+                  { value: 'holdVsSell' as RealEstateChartView, label: 'המשך החזקה' },
+                ]}
+              />
             </div>
+
+            <div key={chartView} className="animate-tab-in">
 
             {chartView === 'cashflow' && (
               <div className="space-y-3">
@@ -2840,6 +2812,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                 constructionYears={summary.effectiveConstructionMonths / 12}
               />
             )}
+            </div>
           </div>
         </div>
       </div>
