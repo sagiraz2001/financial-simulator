@@ -390,6 +390,150 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
     },
   ];
 
+  // Feature 1: Canonical "Today vs. Sale Day" Cash Reconciliation (0-drift with Net Profit)
+  const recInitialEquity = showRealValues ? summary.equityUsedUpfrontReal : summary.equityUsedUpfront;
+  const recEndingCash = showRealValues ? summary.totalNetCashEndingReal : summary.totalNetCashEnding;
+  const recAdditionalCash = showRealValues
+    ? summary.additionalCashOutOfPocketReal
+    : summary.additionalCashOutOfPocket;
+  const recNetProfit = displayNetProfit;
+  const recRentalSurplus = showRealValues
+    ? defl(summary.cumPositiveRentalSurplus)
+    : summary.cumPositiveRentalSurplus;
+  const recCashDelta = recEndingCash - recInitialEquity;
+
+  const recAdditionalPhrase =
+    Math.abs(recAdditionalCash) < 0.5
+      ? 'ללא תוספות מהכיס לאורך השנים'
+      : `${formatILS(recAdditionalCash)} כסף נוסף שהוספת מהכיס לאורך השנים`;
+  const recLossAdditionalClause =
+    Math.abs(recAdditionalCash) < 0.5
+      ? 'וללא תוספות מהכיס לאורך השנים'
+      : `ו-${formatILS(recAdditionalCash)} כסף נוסף שהוספת מהכיס לאורך השנים`;
+  const recTakeawayText = showRealValues
+    ? recNetProfit >= -0.5
+      ? `בכוח קנייה של 2026 (מנוכה אינפלציה): ההון ההתחלתי שלך שווה ${formatILS(recInitialEquity)}. בסוף העסקה תצא תכלס עם ${formatILS(recEndingCash)} ביד — מתוכם ${formatILS(recInitialEquity)} ההון ההתחלתי שלך שחזר, ${recAdditionalPhrase}, ו-${formatILS(Math.max(0, recNetProfit))} רווח נקי אמיתי.`
+      : `בכוח קנייה של 2026 (מנוכה אינפלציה): ההון ההתחלתי שלך שווה ${formatILS(recInitialEquity)}. בסוף העסקה תצא תכלס עם ${formatILS(recEndingCash)} ביד (לעומת ${formatILS(recInitialEquity)} התחלתי ${recLossAdditionalClause}) — כלומר הפסד נקי של ${formatILS(Math.abs(recNetProfit))}.`
+    : recNetProfit >= -0.5
+      ? `היום יש לך ${formatILS(recInitialEquity)}. בסוף העסקה תצא תכלס עם ${formatILS(recEndingCash)} ביד — מתוכם ${formatILS(recInitialEquity)} ההון ההתחלתי שלך שחזר, ${recAdditionalPhrase}, ו-${formatILS(Math.max(0, recNetProfit))} רווח נקי אמיתי.`
+      : `היום יש לך ${formatILS(recInitialEquity)}. בסוף העסקה תצא תכלס עם ${formatILS(recEndingCash)} ביד (לעומת ${formatILS(recInitialEquity)} התחלתי ${recLossAdditionalClause}) — כלומר הפסד נקי של ${formatILS(Math.abs(recNetProfit))}.`;
+
+  const reCashReconciliationNode = (
+    <div
+      data-testid="tab1-cash-reconciliation"
+      className="bg-white rounded-xl border border-indigo-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-3.5 space-y-3 tabular-nums"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="text-xs font-extrabold text-slate-900">
+          תכלס: מה יש לי היום מול עם כמה אני יוצא ביד
+        </div>
+        {showRealValues && (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/70">
+            ריאלי 2026
+          </span>
+        )}
+      </div>
+
+      {/* 2-Side Visual Comparison Bar (RTL: Today on right, Sale Day on left) */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50/90 border border-slate-200/70">
+        <div className="flex-1 min-w-0">
+          <div className="text-[11px] font-medium text-slate-500">
+            היום בכיס (הון עצמי התחלתי)
+          </div>
+          <div className="text-base sm:text-lg font-extrabold text-slate-900 mt-0.5">
+            {formatILS(recInitialEquity)}
+          </div>
+        </div>
+
+        <div
+          aria-hidden="true"
+          className="hidden sm:flex items-center justify-center w-8 h-8 rounded-full bg-white border border-slate-200 text-indigo-600 font-bold text-sm shrink-0"
+        >
+          ←
+        </div>
+        <div aria-hidden="true" className="sm:hidden text-indigo-600 font-bold text-xs text-center">
+          ↓
+        </div>
+
+        <div className="flex-1 min-w-0 sm:text-left">
+          <div className="text-[11px] font-medium text-slate-500">
+            תכלס יוצא ביד במכירה (מזומן נטו)
+          </div>
+          <div className="text-base sm:text-lg font-extrabold text-indigo-800 mt-0.5">
+            {formatILS(recEndingCash)}
+          </div>
+          <div className="mt-1 flex flex-wrap sm:justify-end gap-1">
+            <span
+              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                recCashDelta >= 0
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                  : 'bg-rose-50 text-rose-700 border border-rose-200/70'
+              }`}
+            >
+              {recCashDelta >= 0
+                ? `עלייה של ${formatILS(recCashDelta, true)} ביתרת המזומן לעומת היום`
+                : `ירידה של ${formatILS(Math.abs(recCashDelta))} ביתרת המזומן לעומת היום`}
+            </span>
+          </div>
+          {recRentalSurplus > 1 && (
+            <div className="text-[10px] text-emerald-700 font-medium mt-0.5">
+              כולל {formatILS(recRentalSurplus)} עודף שכירות מצטבר שנשאר בכיס
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Exact 4-Row Breakdown */}
+      <div className="space-y-1.5 text-[11px] sm:text-xs">
+        <div className="flex items-baseline justify-between gap-3 text-slate-800">
+          <span className="min-w-0 font-medium">
+            {recRentalSurplus > 1
+              ? 'מזומן נטו שאצא איתו ביד במכירה (אחרי סגירת משכנתא, גישור ועלויות מכירה + עודף שכירות)'
+              : 'מזומן נטו שאצא איתו ביד במכירה (אחרי סגירת משכנתא, גישור ועלויות מכירה)'}
+          </span>
+          <span className="shrink-0 font-bold text-indigo-800">
+            {formatILS(recEndingCash, true)}
+          </span>
+        </div>
+        <div className="flex items-baseline justify-between gap-3 text-slate-700">
+          <span className="min-w-0">פחות: ההון העצמי שהוצאתי בתחילת הדרך</span>
+          <span className="shrink-0 font-semibold text-slate-800">
+            {formatILS(recInitialEquity > 0.5 ? -recInitialEquity : 0, true)}
+          </span>
+        </div>
+        <div className="flex items-baseline justify-between gap-3 text-slate-700">
+          <span className="min-w-0">
+            פחות: כסף נוסף שהוצאתי מהכיס לאורך הדרך (הוצאות והשלמות חודשיות נטו אחרי שכירות)
+          </span>
+          <span className="shrink-0 font-semibold text-slate-800">
+            {formatILS(recAdditionalCash > 0.5 ? -recAdditionalCash : 0, true)}
+          </span>
+        </div>
+        <div className="flex items-baseline justify-between gap-3 pt-2 mt-1 border-t border-slate-200 font-extrabold text-xs sm:text-sm">
+          <span className="min-w-0 text-slate-900">= רווח נקי אמיתי (כסף חדש שהרווחתי)</span>
+          <span
+            className={`shrink-0 ${
+              recNetProfit >= -0.5 ? 'text-emerald-700' : 'text-rose-700'
+            }`}
+          >
+            {formatILS(recNetProfit, true)}
+          </span>
+        </div>
+      </div>
+
+      {/* Plain-Hebrew 1-Sentence Takeaway Callout */}
+      <div
+        className={`rounded-lg px-3 py-2 text-[11px] leading-relaxed font-medium border ${
+          recNetProfit >= -0.5
+            ? 'bg-emerald-50/70 border-emerald-200/70 text-emerald-950'
+            : 'bg-rose-50/70 border-rose-200/70 text-rose-950'
+        }`}
+      >
+        {recTakeawayText}
+      </div>
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -665,14 +809,55 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     ariaLabel="מימון גישור 45 יום"
                     size="xs"
                     fullWidth
-                    buttonClassName="!whitespace-normal text-center leading-tight"
+                    buttonClassName="!whitespace-normal text-center leading-tight px-1.5 text-[11px]"
                     value={inputs.gapFundingMode}
                     onChange={(val) => update('gapFundingMode', val)}
                     options={[
-                      { value: 'family' as GapFundingMode, label: 'עזרה משפחתית (0% — במכירה)' },
-                      { value: 'loan' as GapFundingMode, label: 'הלוואה משלימה (בנק / השתלמות)' },
+                      { value: 'family' as GapFundingMode, label: 'עזרה משפחתית (0%)' },
+                      { value: 'loan' as GapFundingMode, label: 'הלוואה משלימה' },
+                      { value: 'mortgage' as GapFundingMode, label: 'תוספת למשכנתא' },
                     ]}
                   />
+
+                  {inputs.gapFundingMode === 'mortgage' && (
+                    <div
+                      data-testid="gap-mortgage-panel"
+                      className={`p-2.5 rounded-lg border text-[11px] leading-relaxed ${
+                        summary.uncoveredGap > 0.5
+                          ? 'bg-amber-100/80 border-amber-300 text-amber-950'
+                          : 'bg-indigo-50/80 border-indigo-200/80 text-indigo-950'
+                      }`}
+                    >
+                      {summary.uncoveredGap > 0.5 ? (
+                        <div className="flex items-start gap-2">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" />
+                          <span>
+                            מגבלת בנק ישראל (עד 75% משווי שמאי / 90% חוזה ומינימום 100K הון עצמי):
+                            ניתן להוסיף למשכנתא עד{' '}
+                            <strong>{formatILS(summary.mortgageGapAdded)}</strong>; נותר פער של{' '}
+                            <strong>{formatILS(summary.uncoveredGap)}</strong> להשלמה עצמית.
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex items-start gap-2">
+                          <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-indigo-600" />
+                          <span>
+                            תוספת של <strong>{formatILS(summary.mortgageGapAdded)}</strong> צורפה
+                            למשכנתא בפעימה 2 (יום 45) — משכנתא כוללת{' '}
+                            <strong>{formatILS(summary.totalMortgageDrawn)}</strong>, ללא חוב גישור
+                            במכירה.
+                          </span>
+                        </div>
+                      )}
+                      {summary.mortgageGapAdded > 0 && (
+                        <p className="text-[11px] text-slate-600 leading-relaxed pt-1.5 border-t border-slate-200/70">
+                          לתשומת לב: משיכת משכנתא כבר ביום 45 (פעימה 2) מקדימה את תחילת תשלומי
+                          הריבית וביטוח החיים בכ-~5.5 חודשים (לפברואר 2027), ומצריכה תיק משכנתא
+                          מאושר, שמאות וליווי בנקאי פעיל לקבלן בזמן.
+                        </p>
+                      )}
+                    </div>
+                  )}
 
                   {inputs.gapFundingMode === 'loan' && (
                     <div className="grid grid-cols-2 gap-2.5 pt-1 bg-white/80 p-2.5 rounded-lg border border-amber-200/70">
@@ -888,10 +1073,22 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                       להחזר המשכנתא, תמורת <strong>{formatILS(inputs.cashCushion)}</strong> נזילים
                       ביד ביום החתימה.
                     </>
+                  ) : summary.upfrontEquityGap > 0 ? (
+                    inputs.gapFundingMode === 'mortgage' ? (
+                      <>
+                        שמירת <strong>{formatILS(inputs.cashCushion)}</strong> ככרית מזומן מגדילה
+                        את פער ה-45 יום (תקרת המשכנתא החוקית הגיעה למגבלת בנק ישראל).
+                      </>
+                    ) : (
+                      <>
+                        שמירת <strong>{formatILS(inputs.cashCushion)}</strong> ככרית מזומן מגדילה
+                        את פער ה-45 יום (המשכנתא נשארת על יתרת הפעימות ללא תוספת בפעימה 2).
+                      </>
+                    )
                   ) : (
                     <>
-                      שמירת <strong>{formatILS(inputs.cashCushion)}</strong> ככרית מזומן מגדילה את
-                      פער ה-45 יום (המשכנתא נשארת בתקרת 80% מהחוזה).
+                      שמירת <strong>{formatILS(inputs.cashCushion)}</strong> נזילים ביד ביום
+                      החתימה (ללא שינוי בהחזר המשכנתא).
                     </>
                   )}
                 </p>
@@ -924,6 +1121,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               resetControl={
                 <ResetDefaultButton
                   isModified={
+                    inputs.salePriceMode === 'manual' ||
                     Math.abs(
                       inputs.annualAppreciation -
                         DEFAULT_RE_MARKET_BENCHMARKS_2026.annualAppreciation
@@ -1197,7 +1395,8 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                     compact
                   />
                   <p className="text-[11px] text-amber-800 font-semibold tabular-nums">
-                    השפעה מצטברת על התזרים והרווח הנקי: -{formatILS(summary.handoverSoftnessProfitImpact)}
+                    השפעה מצטברת על התזרים והרווח הנקי:{' '}
+                    {formatILS(-Math.abs(summary.handoverSoftnessProfitImpact))}
                   </p>
                 </div>
               )}
@@ -1683,6 +1882,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                             autoCalculateMadad:
                               DEFAULT_RE_MARKET_BENCHMARKS_2026.autoCalculateMadad,
                             annualMadadRate: DEFAULT_RE_MARKET_BENCHMARKS_2026.annualMadadRate,
+                            manualMadadCost: DEFAULT_REAL_ESTATE_EXPENSE_FIELDS.manualMadadCost,
                           })
                         }
                         tooltip={`החזר לחישוב אוטומטי (${DEFAULT_RE_MARKET_BENCHMARKS_2026.annualMadadRate}%)`}
@@ -2096,6 +2296,9 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
             <NetProfitDisclaimer
               testId="tab1-net-disclaimer"
               summaryLine={`כולל ניכוי ${formatILS(defl(d.totalAncillaryCosts))} נלוות ורכישה (מס רכישה, עו"ד, מדד, אבזור), ${formatILS(defl(d.totalMortgageInterest + d.totalMortgageInsurance + d.totalGapLoanInterest))} ריביות וביטוחים ו-${formatILS(defl(d.sellingCosts + d.capitalGainsTax + d.totalRentalIncomeTax))} מכירה ומיסים.`}
+              topContent={reCashReconciliationNode}
+              receiptTitle="פירוט מלא: הוצאות, ריביות, מדד תשומות ומיסים שנוכו"
+              expandLabel="תכלס ביד ופירוט הוצאות"
               lines={reDeductionLines}
               confirmationText="כל הוצאות הרכישה, המדד, הריביות, הביטוחים, בלת״מ ומס שכירות, עלויות המכירה ומס השבח כבר נוכו מהרווח הנקי המוצג למעלה (אפס ספירה כפולה)."
             />
@@ -2126,8 +2329,8 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                   </span>
                 ) : (
                   <span className="text-emerald-700">
-                    סופג עד {formatPercent(-summary.safetyMarginPercent)} ירידה במחיר המכירה לפני
-                    הפסד
+                    סופג עד {formatPercent(-Math.min(100, summary.safetyMarginPercent))} ירידה במחיר
+                    המכירה לפני הפסד
                   </span>
                 )}
               </div>
@@ -2155,7 +2358,9 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
                 {summary.gapLoanMonthlyPayment > 0
                   ? `+${formatILS(summary.gapLoanMonthlyPayment)} הלוואה משלימה`
-                  : `שיא בבנייה: ${formatILS(summary.peakConstructionPayment)}`}
+                  : summary.mortgageGapAdded > 0
+                    ? `כולל תוספת ${formatCompactILS(summary.mortgageGapAdded)} למשכנתא • שיא בבנייה ${formatCompactILS(summary.peakConstructionPayment)}`
+                    : `שיא בבנייה: ${formatILS(summary.peakConstructionPayment)}`}
               </div>
             </div>
 
@@ -2189,7 +2394,15 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
                             tone: 'negative' as const,
                           },
                         ]
-                      : []),
+                      : summary.mortgageGapAdded > 0
+                        ? [
+                            {
+                              label: 'פירעון גישור 45 יום',
+                              value: '0 ₪ (שולב במשכנתא)',
+                              tone: 'neutral' as const,
+                            },
+                          ]
+                        : []),
                     {
                       label: 'מזומן נטו ביד',
                       value: formatILS(displayCashFromSale),

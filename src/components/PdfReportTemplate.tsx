@@ -221,7 +221,15 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
                   ? '0 חודשים שליליים'
                   : `${reSummary.negativeCashFlowMonthsCount} חודשים במינוס`}
                 {reSummary.upfrontEquityGap > 0
-                  ? ` | גישור 45 יום: ${formatCompactILS(reSummary.upfrontEquityGap)} (${reSummary.gapFundingMode === 'family' ? 'משפחה' : 'הלוואה'})`
+                  ? ` | גישור 45 יום: ${formatCompactILS(reSummary.upfrontEquityGap)} (${
+                      reSummary.gapFundingMode === 'family'
+                        ? 'משפחה'
+                        : reSummary.gapFundingMode === 'mortgage'
+                          ? reSummary.uncoveredGap > 0.5
+                            ? 'תוספת למשכנתא + השלמה עצמית'
+                            : 'תוספת למשכנתא'
+                          : 'הלוואה'
+                    })`
                   : ''}
               </div>
               <div className="text-[11px] text-emerald-200 mt-1.5">
@@ -248,11 +256,13 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
                       , או ירידה של{' '}
                       <strong>
                         {formatPercent(
-                          state.showRealValues
-                            ? comparison.flipSalePriceDropPercentReal
-                            : comparison.flipSalePriceDropPercent
+                          -Math.min(
+                            100,
+                            state.showRealValues
+                              ? comparison.flipSalePriceDropPercentReal
+                              : comparison.flipSalePriceDropPercent
+                          )
                         )}
-                        -
                       </strong>{' '}
                       במחיר הדירה.
                     </>
@@ -281,7 +291,7 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
             <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
               <div className="text-[10px] text-emerald-700">מרווח ביטחון (איזון)</div>
               <div className="font-bold text-emerald-900 mt-0.5">
-                {formatPercent(reSummary.safetyMarginPercent)} ({formatCompactILS(defl(reSummary.breakEvenSalePrice))})
+                {formatPercent(Math.min(100, reSummary.safetyMarginPercent))} ({formatCompactILS(defl(reSummary.breakEvenSalePrice))})
               </div>
             </div>
           </div>
@@ -303,7 +313,7 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
                   <td className="p-2 border border-slate-200">{formatILS(comparison.capitalMarketOutOfPocket)}</td>
                 </tr>
                 <tr className="bg-slate-50">
-                  <td className="p-2 border border-slate-200 font-semibold">שווי נטו / מזומן ביד ביציאה</td>
+                  <td className="p-2 border border-slate-200 font-semibold">תכלס מזומן נטו ביד בסוף התקופה (אחרי מס/משכנתא)</td>
                   <td className="p-2 border border-slate-200">{formatILS(defl(comparison.realEstateExitValue))}</td>
                   <td className="p-2 border border-slate-200">{formatILS(defl(comparison.capitalMarketExitValue, cmYears))}</td>
                 </tr>
@@ -336,7 +346,7 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
                   <th className="p-2.5 border border-slate-200 text-right font-bold">נדל&quot;ן \ שוק ההון</th>
                   {comparison.stockReturnRates.map((sr, i) => (
                     <th key={i} className="p-2.5 border border-slate-200 font-bold text-emerald-900">
-                      {sr}% לשנה
+                      {formatPercent(sr)} לשנה
                     </th>
                   ))}
                 </tr>
@@ -345,7 +355,7 @@ export const PdfReportTemplate: React.FC<PdfReportTemplateProps> = ({
                 {comparison.sensitivityMatrix.map((row, rIdx) => (
                   <tr key={rIdx}>
                     <td className="p-2.5 border border-slate-200 text-right font-bold bg-indigo-50/50 text-indigo-900">
-                      {comparison.appreciationRates[rIdx]}% עלייה שנתית
+                      {formatPercent(comparison.appreciationRates[rIdx])} עלייה שנתית
                     </td>
                     {row.map((cell, cIdx) => {
                       const cellWinner = state.showRealValues ? cell.winnerReal : cell.winner;

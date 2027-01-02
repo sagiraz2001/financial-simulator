@@ -202,7 +202,7 @@ describe('4-Agent Financial Math, Tax & SSOT Audit Suite', () => {
 
     it('audits ALL Real Estate scenario combinations for zero-double-counting & economic P&L parity', () => {
       const graceModes: GraceMode[] = ['none', 'partial', 'full'];
-      const gapModes: GapFundingMode[] = ['family', 'loan'];
+      const gapModes: GapFundingMode[] = ['family', 'loan', 'mortgage'];
       const equities = [300_000, 450_000, 2_200_000]; // gap, no gap, >100% cash purchase
       const prices = [1_800_000, 2_400_000]; // below & above 2026 purchase tax ceiling
       const rents = [5_500, 7_500]; // below & above 5,654 rental tax ceiling
@@ -236,10 +236,10 @@ describe('4-Agent Financial Math, Tax & SSOT Audit Suite', () => {
                     expect(Number.isFinite(r.annualizedIrrPercent)).toBe(true);
                     expect(Number.isFinite(r.breakEvenSalePrice)).toBe(true);
 
-                    // 2. Funding parity
+                    // 2. Funding parity (nonMortgageGap excludes mortgageGapAdded which is inside totalMortgageDrawn)
                     const fLhs =
                       r.equityUsedUpfront +
-                      r.upfrontEquityGap +
+                      r.nonMortgageGap +
                       r.totalMortgageDrawn +
                       r.laterAncillaryCosts;
                     const fRhs = contractPrice + r.effectiveAncillaryCosts;
@@ -269,7 +269,7 @@ describe('4-Agent Financial Math, Tax & SSOT Audit Suite', () => {
           }
         }
       }
-      expect(checkedCount).toBe(288);
+      expect(checkedCount).toBe(432);
     });
 
     it('verifies Hold-vs-Sell continuity (10y/15y/20y) and handover softness impact', () => {
@@ -1311,6 +1311,503 @@ describe('4-Agent Financial Math, Tax & SSOT Audit Suite', () => {
         expect(Number.isFinite(actualRe)).toBe(true);
         expect(Math.abs(actualRe - expectedRe)).toBeLessThanOrEqual(1);
       }
+    });
+
+    it('Feature 1 Cash Reconciliation holds to ±1 ILS across 36+ combinations (Nominal & Real 2026, incl. surplus & losses)', () => {
+      const gapModes: GapFundingMode[] = ['family', 'loan', 'mortgage'];
+      const graceModes: GraceMode[] = ['partial', 'none'];
+      const cushions = [0, 30_000, 40_000];
+      const softnessOpts = [false, true];
+      let casesChecked = 0;
+
+      for (const gapFundingMode of gapModes) {
+        for (const graceMode of graceModes) {
+          for (const cashCushion of cushions) {
+            for (const handoverSoftnessEnabled of softnessOpts) {
+              for (const showReal of [false, true]) {
+                const gs: GlobalSimulationSettings = { showRealValues: showReal, annualInflation: 2.5 };
+                const inp = {
+                  ...DEFAULT_REAL_ESTATE_INPUTS,
+                  gapFundingMode,
+                  graceMode,
+                  cashCushion,
+                  handoverSoftnessEnabled,
+                };
+                const r = calculateRealEstate(inp, gs);
+
+                // 1. Cash-in-hand equation at sale
+                const expectedCashFromSale =
+                  r.expectedSalePrice -
+                  r.remainingBalanceAtExit -
+                  inp.sellingCosts -
+                  r.capitalGainsTax -
+                  r.remainingGapDebtAtExit;
+                expect(Math.abs(r.cashFromSale - expectedCashFromSale)).toBeLessThanOrEqual(1);
+
+                // 2. Nominal Cash Reconciliation identity
+                const reconNom = r.totalNetCashEnding - r.equityUsedUpfront - r.additionalCashOutOfPocket;
+                expect(Math.abs(reconNom - r.netProfit)).toBeLessThanOrEqual(1);
+
+                // 3. Real 2026 Cash Reconciliation identity
+                const reconReal =
+                  r.totalNetCashEndingReal - r.equityUsedUpfrontReal - r.additionalCashOutOfPocketReal;
+                expect(Math.abs(reconReal - r.netProfitReal)).toBeLessThanOrEqual(1);
+
+                // 4. Economic P&L identity
+                const econ =
+                  r.expectedSalePrice -
+                  inp.contractPrice +
+                  r.totalGrossRentBeforeVacancy -
+                  r.deductions.totalAllExpensesAndTaxes;
+                expect(Math.abs(r.netProfit - econ)).toBeLessThanOrEqual(1);
+
+                // 5. Principal conservation: sum(principalPaid) + remainingBalanceAtExit === totalMortgageDrawn
+                const sumPrincipal = r.rows.reduce((s, row) => s + row.principalPaid, 0);
+                expect(Math.abs(sumPrincipal + r.remainingBalanceAtExit - r.totalMortgageDrawn)).toBeLessThanOrEqual(1);
+
+                casesChecked += 1;
+              }
+            }
+          }
+        }
+      }
+      expect(casesChecked).toBe(72);
+
+      // High-equity positive rental surplus & loss-making sale reconciliation
+      for (const extra of [
+        { initialEquity: 1_900_000, mortgageAmount: 0, expectedRent: 8_500 },
+        { salePriceMode: 'manual' as const, manualSalePrice: 1_450_000 },
+      ]) {
+        const inp = { ...DEFAULT_REAL_ESTATE_INPUTS, ...extra };
+        const r = calculateRealEstate(inp, { showRealValues: true, annualInflation: 3.0 });
+        expect(Math.abs(r.totalNetCashEnding - r.equityUsedUpfront - r.additionalCashOutOfPocket - r.netProfit)).toBeLessThanOrEqual(1);
+        expect(Math.abs(r.totalNetCashEndingReal - r.equityUsedUpfrontReal - r.additionalCashOutOfPocketReal - r.netProfitReal)).toBeLessThanOrEqual(1);
+      }
+    });
+
+    it('Feature 2 (תוספת למשכנתא): enforces BOI Mehir Matara caps, Milestone 2 drawdown, zero valuation jump, DTI, Break-Even & IRR NPV≈0', () => {
+      const fam = calculateRealEstate({ ...DEFAULT_REAL_ESTATE_INPUTS, gapFundingMode: 'family' });
+      const loan = calculateRealEstate({ ...DEFAULT_REAL_ESTATE_INPUTS, gapFundingMode: 'loan' });
+      const mtg = calculateRealEstate({ ...DEFAULT_REAL_ESTATE_INPUTS, gapFundingMode: 'mortgage' });
+
+      // Default 300K equity -> full 87,320 contractor gap rolls into Milestone 2
+      expect(mtg.upfrontEquityGap).toBe(87_320);
+      expect(mtg.maxLegalMortgage).toBe(1_620_000);
+      expect(mtg.mortgageGapAdded).toBe(87_320);
+      expect(mtg.uncoveredGap).toBe(0);
+      expect(mtg.nonMortgageGap).toBe(0);
+      expect(mtg.remainingGapDebtAtExit).toBe(0);
+      expect(mtg.gapLoanMonthlyPayment).toBe(0);
+      expect(mtg.totalMortgageDrawn).toBe(1_527_320);
+      expect(mtg.computedMilestones[1].mortgageDrawdown).toBe(87_320);
+      expect(mtg.cushionMonthlyPaymentDelta).toBe(0);
+
+      // Zero phantom appreciation jump!
+      expect(mtg.expectedSalePrice).toBeCloseTo(fam.expectedSalePrice, 4);
+      expect(mtg.expectedSalePrice).toBeCloseTo(loan.expectedSalePrice, 4);
+
+      // Higher construction interest, higher Spitzer PMT, higher Bank DTI than family
+      expect(mtg.totalConstructionInterest).toBeGreaterThan(fam.totalConstructionInterest);
+      expect(mtg.fullMonthlyMortgagePayment).toBeGreaterThan(fam.fullMonthlyMortgagePayment);
+      expect(mtg.dtiPercent).toBeGreaterThan(fam.dtiPercent);
+      expect(mtg.actualDtiPercent).toBeCloseTo(mtg.fullMonthlyMortgagePayment / DEFAULT_REAL_ESTATE_INPUTS.netIncome * 100, 4);
+
+      // HoldVsSell Row 0 exact continuity under 'mortgage'
+      const holdMtg = calculateHoldVsSell(
+        { ...DEFAULT_REAL_ESTATE_INPUTS, gapFundingMode: 'mortgage' },
+        mtg,
+        DEFAULT_INVESTMENT_INPUTS,
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      expect(Math.abs(holdMtg.rows[0].cumulativeHoldNetProfit - mtg.netProfit)).toBeLessThanOrEqual(1);
+      expect(Math.abs(holdMtg.rows[0].propertyValue - mtg.expectedSalePrice)).toBeLessThanOrEqual(1);
+
+      // BOI 90% contract cap binds at low equities (120K, 80K, 0) & closing fees stay unmortgaged
+      for (const [eq, expectedUncovered] of [
+        [120_000, 87_320],
+        [80_000, 127_320],
+        [0, 207_320],
+      ] as const) {
+        const r = calculateRealEstate({
+          ...DEFAULT_REAL_ESTATE_INPUTS,
+          initialEquity: eq,
+          gapFundingMode: 'mortgage',
+        });
+        expect(r.maxLegalMortgage).toBe(1_620_000);
+        expect(r.mortgageGapAdded).toBe(180_000);
+        expect(r.uncoveredGap).toBe(expectedUncovered);
+        expect(r.remainingGapDebtAtExit).toBe(expectedUncovered);
+        expect(r.totalMortgageDrawn).toBe(1_620_000);
+        const fLhs = r.equityUsedUpfront + r.nonMortgageGap + r.totalMortgageDrawn + r.laterAncillaryCosts;
+        expect(Math.abs(fLhs - (DEFAULT_REAL_ESTATE_INPUTS.contractPrice + r.effectiveAncillaryCosts))).toBeLessThanOrEqual(1);
+      }
+
+      // BOI 75% marketValue cap binds when marketValue = 2,000,000 (max = 1,500,000; headroom = 60,000)
+      const lowMv = calculateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        marketValue: 2_000_000,
+        gapFundingMode: 'mortgage',
+      });
+      expect(lowMv.maxLegalMortgage).toBe(1_500_000);
+      expect(lowMv.mortgageGapAdded).toBe(60_000);
+      expect(lowMv.uncoveredGap).toBe(27_320);
+
+      // Independent closed-form Spitzer PMT proof across rates & terms
+      for (const rate of [3.5, 4.7, 6.0]) {
+        for (const years of [15, 20, 30]) {
+          const P = 1_527_320;
+          const r = rate / 100 / 12;
+          const n = years * 12;
+          const golden = P * (r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
+          expect(Math.abs(calcSpitzerPMT(P, r, n) - golden)).toBeLessThan(1e-6);
+        }
+      }
+
+      // Break-Even Sale Price round-trip within ±50 ILS
+      const reAtBe = calculateRealEstate({
+        ...DEFAULT_REAL_ESTATE_INPUTS,
+        gapFundingMode: 'mortgage',
+        salePriceMode: 'manual',
+        manualSalePrice: mtg.breakEvenSalePrice,
+      });
+      expect(Math.abs(reAtBe.netProfit)).toBeLessThanOrEqual(50);
+
+      // IRR NPV-at-IRR ≈ 0
+      const irrFlows = [
+        -(mtg.equityUsedUpfront + mtg.laterAncillaryCosts),
+        ...mtg.rows.map((row) => row.netCashFlowToDeal),
+      ];
+      irrFlows[irrFlows.length - 1] += mtg.cashFromSale;
+      const monthlyIrr = Math.pow(1 + mtg.annualizedIrrPercent / 100, 1 / 12) - 1;
+      const npv = irrFlows.reduce((acc, cf, t) => acc + cf / Math.pow(1 + monthlyIrr, t), 0);
+      expect(Math.abs(npv)).toBeLessThan(5);
+
+      // 8-state Chart SSOT + Mirror OOP parity + Custom non-leakage WITH 'mortgage' active
+      const invDef = calculateCapitalMarket(DEFAULT_INVESTMENT_INPUTS, DEFAULT_GLOBAL_SETTINGS);
+      for (const mode of ['mirror', 'custom'] as const) {
+        for (const showReal of [false, true]) {
+          const gs: GlobalSimulationSettings = { showRealValues: showReal, annualInflation: 2.5 };
+          const invIn = { ...DEFAULT_INVESTMENT_INPUTS, showRealValues: showReal };
+          const reIn = { ...DEFAULT_REAL_ESTATE_INPUTS, gapFundingMode: 'mortgage' as const };
+          const rS = calculateRealEstate(reIn, gs);
+          const iS = calculateCapitalMarket(invIn, gs);
+          const cS = calculateComparison(rS, iS, reIn, invIn, mode, gs);
+          const salePt = cS.timeline[cS.saleMonth - 1];
+          const expectedRe = Math.round(showReal ? rS.netProfitReal : rS.netProfit);
+          expect(Math.abs((showReal ? salePt.realizedRealEstatePnlReal : salePt.realizedRealEstatePnl) - expectedRe)).toBeLessThanOrEqual(1);
+          expect(Math.abs((showReal ? salePt.realEstateNetProfitReal : salePt.realEstateNetProfit) - expectedRe)).toBeLessThanOrEqual(1);
+          if (mode === 'mirror') {
+            expect(Math.abs(cS.capitalMarketOutOfPocket - cS.realEstateOutOfPocket)).toBeLessThanOrEqual(1);
+          } else {
+            expect(cS.capitalMarketNetProfit).toBe(invDef.netProfitNominal);
+          }
+          expect(cS.realEstateExitValue).toBeCloseTo(rS.totalNetCashEnding, 2);
+        }
+      }
+
+      // ExcelJS export parity under 'mortgage'
+      const mtgState = {
+        ...DEFAULT_SIMULATOR_STATE,
+        realEstate: { ...DEFAULT_REAL_ESTATE_INPUTS, gapFundingMode: 'mortgage' as const },
+      };
+      const mtgComp = calculateComparison(
+        mtg,
+        invDef,
+        mtgState.realEstate,
+        mtgState.investment,
+        'mirror',
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      const wb = buildSimulationWorkbook(mtgState, mtg, invDef, mtgComp, holdMtg, 'תוספת למשכנתא');
+      const ws1 = wb.getWorksheet('סיכום והשוואה')!;
+      expect(ws1.getRow(5).getCell(2).value).toBe(Math.round(mtg.netProfit));
+      expect(ws1.getRow(6).getCell(2).value).toBe(Math.round(mtg.totalNetCashEnding));
+      expect(String(ws1.getRow(10).getCell(4).value)).toContain('תוספת למשכנתא');
+    });
+
+    it('Extreme Edge-Case & Boundary Fuzz Suite: ZERO NaN/Infinity/-0 across all extremes', () => {
+      const fuzzCases: Array<{
+        re: Partial<typeof DEFAULT_REAL_ESTATE_INPUTS>;
+        inv: Partial<typeof DEFAULT_INVESTMENT_INPUTS>;
+        inf: number;
+        real: boolean;
+      }> = [
+        { re: { annualInterestRate: 0, annualMadadRate: 0, annualAppreciation: 0 }, inv: { expectedAnnualReturn: 0 }, inf: 0, real: false },
+        { re: { initialEquity: 0, gapFundingMode: 'family' }, inv: {}, inf: 2.5, real: false },
+        { re: { initialEquity: 0, gapFundingMode: 'loan' }, inv: {}, inf: 2.5, real: false },
+        { re: { initialEquity: 0, gapFundingMode: 'mortgage' }, inv: {}, inf: 2.5, real: false },
+        { re: { initialEquity: 80_000, gapFundingMode: 'family' }, inv: {}, inf: 2.5, real: true },
+        { re: { initialEquity: 80_000, gapFundingMode: 'loan' }, inv: {}, inf: 2.5, real: true },
+        { re: { initialEquity: 80_000, gapFundingMode: 'mortgage' }, inv: {}, inf: 2.5, real: true },
+        { re: { initialEquity: 120_000, gapFundingMode: 'family' }, inv: {}, inf: 2.5, real: true },
+        { re: { initialEquity: 120_000, gapFundingMode: 'loan' }, inv: {}, inf: 2.5, real: true },
+        { re: { initialEquity: 120_000, gapFundingMode: 'mortgage' }, inv: {}, inf: 2.5, real: true },
+        { re: { initialEquity: 2_500_000, mortgageAmount: 0 }, inv: {}, inf: 2.5, real: false },
+        { re: { contractPrice: 2_600_000, marketValue: 3_100_000 }, inv: {}, inf: 2.5, real: false },
+        { re: { expectedRent: 7_500 }, inv: {}, inf: 2.5, real: false },
+        { re: { salePriceMode: 'manual', manualSalePrice: 1_200_000 }, inv: {}, inf: 2.5, real: false },
+        { re: {}, inv: { horizonYears: 5, annualInflation: 5.0 }, inf: 5.0, real: true },
+        { re: { autoLegalSaleRule: false, rentalMonths: 213 }, inv: { horizonYears: 20, annualInflation: 5.0 }, inf: 5.0, real: true },
+      ];
+
+      for (const fc of fuzzCases) {
+        const gs: GlobalSimulationSettings = { showRealValues: fc.real, annualInflation: fc.inf };
+        const rIn = { ...DEFAULT_REAL_ESTATE_INPUTS, ...fc.re };
+        const iIn = { ...DEFAULT_INVESTMENT_INPUTS, ...fc.inv, annualInflation: fc.inf, showRealValues: fc.real };
+        const r = calculateRealEstate(rIn, gs);
+        const i = calculateCapitalMarket(iIn, gs);
+        const c = calculateComparison(r, i, rIn, iIn, 'mirror', gs);
+
+        for (const num of [
+          r.netProfit,
+          r.netProfitReal,
+          r.cashFromSale,
+          r.totalNetCashEnding,
+          r.additionalCashOutOfPocket,
+          r.annualizedIrrPercent,
+          r.breakEvenSalePrice,
+          r.dtiPercent,
+          i.netProfitNominal,
+          i.netProfitReal,
+          i.netFinalBalanceNominal,
+          c.realEstateNetProfit,
+          c.capitalMarketNetProfit,
+          c.realEstateExitValue,
+          c.capitalMarketExitValue,
+        ]) {
+          expect(Number.isFinite(num)).toBe(true);
+        }
+        expect(Object.is(r.netProfit, -0)).toBe(false);
+        expect(formatILS(0, true)).not.toContain('−0');
+        expect(Math.abs(r.totalNetCashEnding - r.equityUsedUpfront - r.additionalCashOutOfPocket - r.netProfit)).toBeLessThanOrEqual(1);
+        expect(Math.abs(i.netFinalBalanceNominal - (i.totalDeposited + i.netProfitNominal))).toBeLessThanOrEqual(0.05);
+      }
+    });
+
+    it('QA1-QA4 Regression Lock: Normal vs. Early Day-45 Timeline, CGT Invariance, Cushion Delta, M3 Non-Indexed, High IRR, Depleted Mirror OOP & ExcelJS BiDi/-0', () => {
+      // 1. Strict Normal Timeline Preservation ('family' & 'loan') vs Early Day-45 Propagation ('mortgage')
+      const fam = calculateRealEstate({ ...DEFAULT_REAL_ESTATE_INPUTS, gapFundingMode: 'family' }, DEFAULT_GLOBAL_SETTINGS);
+      const loan = calculateRealEstate({ ...DEFAULT_REAL_ESTATE_INPUTS, gapFundingMode: 'loan' }, DEFAULT_GLOBAL_SETTINGS);
+      const mtg = calculateRealEstate({ ...DEFAULT_REAL_ESTATE_INPUTS, gapFundingMode: 'mortgage' }, DEFAULT_GLOBAL_SETTINGS);
+
+      expect(fam.firstDrawdownDateYM).toBe('2027-07');
+      expect(loan.firstDrawdownDateYM).toBe('2027-07');
+      expect(fam.rows[0].dateYM).toBe('2027-07');
+      expect(loan.rows[0].dateYM).toBe('2027-07');
+      expect(fam.totalMonths).toBe(73);
+      expect(loan.totalMonths).toBe(73);
+
+      expect(mtg.firstDrawdownDateYM).toBe('2027-02');
+      expect(mtg.rows[0].dateYM).toBe('2027-02');
+      expect(mtg.rows[0].trancheDrawn).toBeCloseTo(87_320, 2);
+      expect(mtg.totalMonths).toBe(78);
+      expect(mtg.totalConstructionInsurance - fam.totalConstructionInsurance).toBeCloseTo(1_000, 2);
+      expect(mtg.totalConstructionMortgagePaid - fam.totalConstructionMortgagePaid).toBeGreaterThan(10_500);
+
+      // No-Grace under 'mortgage' amortizes principal starting Month 1 (Feb 2027)
+      const mtgNoGrace = calculateRealEstate(
+        { ...DEFAULT_REAL_ESTATE_INPUTS, gapFundingMode: 'mortgage', graceMode: 'none' },
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      expect(mtgNoGrace.rows[0].dateYM).toBe('2027-02');
+      expect(mtgNoGrace.rows[0].principalPaid).toBeGreaterThan(0);
+
+      // High equity (500K) with 'mortgage' -> 0 gap -> stays strictly at Milestone 3 (2027-07), 0 ILS diff vs family
+      const famHighEq = calculateRealEstate(
+        { ...DEFAULT_REAL_ESTATE_INPUTS, initialEquity: 500_000, gapFundingMode: 'family' },
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      const mtgHighEq = calculateRealEstate(
+        { ...DEFAULT_REAL_ESTATE_INPUTS, initialEquity: 500_000, gapFundingMode: 'mortgage' },
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      expect(mtgHighEq.mortgageGapAdded).toBe(0);
+      expect(mtgHighEq.firstDrawdownDateYM).toBe('2027-07');
+      expect(Math.abs(mtgHighEq.netProfit - famHighEq.netProfit)).toBeLessThanOrEqual(0.01);
+
+      // 2. Non-exempt CGT invariance across 'family' vs 'mortgage' (same valuationYears basis)
+      const famCgt = calculateRealEstate(
+        { ...DEFAULT_REAL_ESTATE_INPUTS, gapFundingMode: 'family', capitalGainsTaxExempt: false },
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      const mtgCgt = calculateRealEstate(
+        { ...DEFAULT_REAL_ESTATE_INPUTS, gapFundingMode: 'mortgage', capitalGainsTaxExempt: false },
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      expect(famCgt.expectedSalePrice).toBeCloseTo(mtgCgt.expectedSalePrice, 2);
+      expect(famCgt.capitalGainsTax).toBeCloseTo(mtgCgt.capitalGainsTax, 2);
+
+      // 3. Exact 1-step cushionMonthlyPaymentDelta across 'mortgage' threshold crossing
+      const cushionMtg = calculateRealEstate(
+        { ...DEFAULT_REAL_ESTATE_INPUTS, initialEquity: 400_000, cashCushion: 50_000, gapFundingMode: 'mortgage' },
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      const noCushionMtg = calculateRealEstate(
+        { ...DEFAULT_REAL_ESTATE_INPUTS, initialEquity: 400_000, cashCushion: 0, gapFundingMode: 'mortgage' },
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      expect(cushionMtg.cushionMonthlyPaymentDelta).toBeCloseTo(
+        Math.max(0, cushionMtg.fullMonthlyMortgagePayment - noCushionMtg.fullMonthlyMortgagePayment),
+        4
+      );
+
+      // 4. Non-indexed Milestone 3 (indexationRate: 0 on July 2027) must NOT be counted as Day-45 due
+      const customMs = DEFAULT_CONTRACT_MILESTONES.map((m, idx) =>
+        idx === 2 ? { ...m, indexationRate: 0 } : m
+      );
+      const nonIndexedM3 = calculateRealEstate(
+        { ...DEFAULT_REAL_ESTATE_INPUTS, contractMilestones: customMs },
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      expect(nonIndexedM3.first45DaysContractDue).toBeCloseTo(360_000, 2);
+
+      // 5. High-return IRR (> +500%/mo) & negative mortgage interest clamp
+      const extremeIrr = calculateAnnualizedIRR([-100, 700]);
+      const expectedExtremeIrr = (Math.pow(7, 12) - 1) * 100;
+      expect(Number.isFinite(extremeIrr)).toBe(true);
+      expect(Math.abs(extremeIrr / expectedExtremeIrr - 1)).toBeLessThan(1e-4);
+      const negRate = calculateRealEstate(
+        { ...DEFAULT_REAL_ESTATE_INPUTS, annualInterestRate: -2 },
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      const zeroRate = calculateRealEstate(
+        { ...DEFAULT_REAL_ESTATE_INPUTS, annualInterestRate: 0 },
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      expect(negRate.netProfit).toBeCloseTo(zeroRate.netProfit, 2);
+
+      // 6. HoldVsSell Row 0 & realizedTroughAtHandover when rentalMonths === 0
+      const zeroRentInputs = { ...DEFAULT_REAL_ESTATE_INPUTS, autoLegalSaleRule: false, rentalMonths: 0 };
+      const zeroRentRe = calculateRealEstate(zeroRentInputs, DEFAULT_GLOBAL_SETTINGS);
+      const zeroRentHold = calculateHoldVsSell(zeroRentInputs, zeroRentRe, DEFAULT_INVESTMENT_INPUTS);
+      expect(zeroRentHold.rows[0].monthlyRentAtHorizon).toBeGreaterThan(0);
+      expect(Number.isFinite(zeroRentHold.rows[0].monthlyNetCashFlowAtHorizon)).toBe(true);
+      const invBase = calculateCapitalMarket(DEFAULT_INVESTMENT_INPUTS, DEFAULT_GLOBAL_SETTINGS);
+      const zeroRentComp = calculateComparison(
+        zeroRentRe,
+        invBase,
+        zeroRentInputs,
+        DEFAULT_INVESTMENT_INPUTS,
+        'mirror',
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      expect(zeroRentComp.realizedTroughAtHandover).toBeLessThan(0);
+
+      // 7. Depleted Mirror portfolio (-4% return) + high rental surplus: Row 2 - Row 1 === Row 3 AND cmOOP === reOOP
+      const surplusReIn = { ...DEFAULT_REAL_ESTATE_INPUTS, expectedRent: 12_000, gapFundingMode: 'mortgage' as const };
+      const negInvIn = { ...DEFAULT_INVESTMENT_INPUTS, expectedAnnualReturn: -4 };
+      const surplusRe = calculateRealEstate(surplusReIn, DEFAULT_GLOBAL_SETTINGS);
+      const negInv = calculateCapitalMarket(negInvIn, DEFAULT_GLOBAL_SETTINGS);
+      const depletedComp = calculateComparison(
+        surplusRe,
+        negInv,
+        surplusReIn,
+        negInvIn,
+        'mirror',
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      expect(Math.abs(depletedComp.capitalMarketOutOfPocket - depletedComp.realEstateOutOfPocket)).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(
+          depletedComp.realEstateExitValue -
+            depletedComp.realEstateOutOfPocket -
+            depletedComp.realEstateNetProfit
+        )
+      ).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(
+          depletedComp.capitalMarketExitValue -
+            depletedComp.capitalMarketOutOfPocket -
+            depletedComp.capitalMarketNetProfit
+        )
+      ).toBeLessThanOrEqual(1);
+
+      // 8. Closed-form per-deposit CPI-indexed 25% real CGT on recurring deposits
+      const recurringInvIn = {
+        ...DEFAULT_INVESTMENT_INPUTS,
+        initialLumpSum: 0,
+        monthlyContribution: 10_000,
+        horizonYears: 2,
+        expectedAnnualReturn: 12,
+        annualInflation: 3,
+        annualManagementFee: 0,
+        tradingFeePercent: 0,
+        depositFee: 0,
+        taxTrack: 'real25' as const,
+        depositStepUps: [],
+      };
+      const recurringInv = calculateCapitalMarket(recurringInvIn, { showRealValues: false, annualInflation: 3 });
+      const mRet = Math.pow(1.12, 1 / 12) - 1;
+      const mInf = Math.pow(1.03, 1 / 12) - 1;
+      let expectedBal = 0;
+      let expectedIndexedBasis = 0;
+      for (let m = 1; m <= 24; m++) {
+        expectedBal = expectedBal * (1 + mRet) + 10_000;
+        expectedIndexedBasis += 10_000 * Math.pow(1 + mInf, 24 - m);
+      }
+      const expectedRealTax = Math.max(0, expectedBal - expectedIndexedBasis) * 0.25;
+      expect(recurringInv.grossFinalBalance).toBeCloseTo(expectedBal, 2);
+      expect(recurringInv.estimatedTaxAtExit).toBeCloseTo(expectedRealTax, 2);
+
+      // 9. Step-up non-retroactivity: Year-3 step-up leaves Months 1..24 untouched
+      const baseInvTimeline = calculateCapitalMarket(
+        { ...DEFAULT_INVESTMENT_INPUTS, depositStepUps: [] },
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      const stepInvTimeline = calculateCapitalMarket(
+        {
+          ...DEFAULT_INVESTMENT_INPUTS,
+          depositStepUps: [{ id: 'st_y3', timingType: 'year', timingValue: 3, mode: 'add', amount: 2_500 }],
+        },
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      for (let m = 0; m < 24; m++) {
+        expect(stepInvTimeline.months[m].monthlyDeposit).toBe(baseInvTimeline.months[m].monthlyDeposit);
+      }
+      expect(stepInvTimeline.months[24].monthlyDeposit).toBe(
+        baseInvTimeline.months[24].monthlyDeposit + 2_500
+      );
+
+      // 10. ExcelJS workbook: ZERO IEEE -0 cells and ZERO trailing '%-' BiDi reversals
+      const negAppState = {
+        ...DEFAULT_SIMULATOR_STATE,
+        realEstate: {
+          ...DEFAULT_REAL_ESTATE_INPUTS,
+          gapFundingMode: 'mortgage' as const,
+          annualAppreciation: -3,
+        },
+      };
+      const negAppRe = calculateRealEstate(negAppState.realEstate, DEFAULT_GLOBAL_SETTINGS);
+      const negAppInv = calculateCapitalMarket(negAppState.investment, DEFAULT_GLOBAL_SETTINGS);
+      const negAppComp = calculateComparison(
+        negAppRe,
+        negAppInv,
+        negAppState.realEstate,
+        negAppState.investment,
+        'mirror',
+        DEFAULT_GLOBAL_SETTINGS
+      );
+      const negAppHold = calculateHoldVsSell(negAppState.realEstate, negAppRe, negAppState.investment);
+      const wbNeg = buildSimulationWorkbook(
+        negAppState,
+        negAppRe,
+        negAppInv,
+        negAppComp,
+        negAppHold,
+        'בדיקת BiDi ו-0'
+      );
+      wbNeg.eachSheet((ws) => {
+        ws.eachRow((row) => {
+          row.eachCell((cell) => {
+            if (typeof cell.value === 'number') {
+              expect(Object.is(cell.value, -0)).toBe(false);
+            }
+            if (typeof cell.value === 'string') {
+              expect(cell.value).not.toMatch(/\d%-/);
+            }
+          });
+        });
+      });
     });
   });
 });

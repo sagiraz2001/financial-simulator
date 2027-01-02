@@ -79,7 +79,7 @@ function uidClientUpdatedAtKey(uid: string): string {
 const VALID_RISK_IDS = new Set<string>(RISK_PROFILES.map((p) => p.id));
 const VALID_GRACE_MODES = new Set<GraceMode>(['none', 'partial', 'full']);
 const VALID_SCHEDULE_MODES = new Set<ScheduleMode>(['contract', 'even']);
-const VALID_GAP_MODES = new Set<GapFundingMode>(['family', 'loan']);
+const VALID_GAP_MODES = new Set<GapFundingMode>(['family', 'loan', 'mortgage']);
 const VALID_LAWYER_MODES = new Set<BuyerLawyerMode>(['percent', 'fixed']);
 const VALID_SALE_MODES = new Set<SalePriceMode>(['appreciation', 'manual']);
 const VALID_TAX_TRACKS = new Set<TaxTrack>(['real25', 'nominal15', 'exempt']);
@@ -572,13 +572,15 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
   activeScenarioRef.current = activeScenario;
   const userRef = useRef(user);
   userRef.current = user;
+  const authLoadingRef = useRef(authLoading);
+  authLoadingRef.current = authLoading;
   const clientUpdatedAtRef = useRef<number>(
     initialBootUid
       ? readClientUpdatedAt(uidClientUpdatedAtKey(initialBootUid))
       : readClientUpdatedAt(GUEST_CLIENT_UPDATED_AT_KEY)
   );
 
-  const prevUidRef = useRef<string | null>(null);
+  const prevUidRef = useRef<string | null>(initialBootUid);
   const hydratedUidRef = useRef<string | null>(null);
   const lastSyncedFingerprintRef = useRef<string | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
@@ -594,50 +596,68 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
 
-  const bumpClientUpdatedAt = useCallback((uidOverride?: string | null) => {
-    const nextTs = Math.max(Date.now(), clientUpdatedAtRef.current + 1);
-    clientUpdatedAtRef.current = nextTs;
-    try {
-      const targetUid = uidOverride !== undefined ? uidOverride : userRef.current?.uid ?? null;
-      const tsKey = targetUid ? uidClientUpdatedAtKey(targetUid) : GUEST_CLIENT_UPDATED_AT_KEY;
-      localStorage.setItem(tsKey, String(nextTs));
-    } catch {
-      // ignore quota errors
-    }
-    return nextTs;
-  }, []);
+  const resolveStorageUid = useCallback(
+    (uidOverride?: string | null): string | null => {
+      if (uidOverride !== undefined) return uidOverride;
+      if (authLoadingRef.current) return initialBootUid;
+      return userRef.current?.uid ?? null;
+    },
+    [initialBootUid]
+  );
 
-  const persistStateSync = useCallback((nextState: SimulatorState, uidOverride?: string | null) => {
-    try {
-      const targetUid = uidOverride !== undefined ? uidOverride : userRef.current?.uid ?? null;
-      const key = targetUid ? uidStateKey(targetUid) : GUEST_STATE_STORAGE_KEY;
-      localStorage.setItem(key, JSON.stringify(nextState));
-    } catch {
-      // ignore quota errors
-    }
-  }, []);
+  const bumpClientUpdatedAt = useCallback(
+    (uidOverride?: string | null) => {
+      const nextTs = Math.max(Date.now(), clientUpdatedAtRef.current + 1);
+      clientUpdatedAtRef.current = nextTs;
+      try {
+        const targetUid = resolveStorageUid(uidOverride);
+        const tsKey = targetUid ? uidClientUpdatedAtKey(targetUid) : GUEST_CLIENT_UPDATED_AT_KEY;
+        localStorage.setItem(tsKey, String(nextTs));
+      } catch {
+        // ignore quota errors
+      }
+      return nextTs;
+    },
+    [resolveStorageUid]
+  );
 
-  const persistViewStateSync = useCallback((nextView: ViewState, uidOverride?: string | null) => {
-    try {
-      const targetUid = uidOverride !== undefined ? uidOverride : userRef.current?.uid ?? null;
-      const key = targetUid ? uidViewStateKey(targetUid) : GUEST_VIEW_STATE_STORAGE_KEY;
-      localStorage.setItem(key, JSON.stringify(nextView));
-    } catch {
-      // ignore quota errors
-    }
-  }, []);
+  const persistStateSync = useCallback(
+    (nextState: SimulatorState, uidOverride?: string | null) => {
+      try {
+        const targetUid = resolveStorageUid(uidOverride);
+        const key = targetUid ? uidStateKey(targetUid) : GUEST_STATE_STORAGE_KEY;
+        localStorage.setItem(key, JSON.stringify(nextState));
+      } catch {
+        // ignore quota errors
+      }
+    },
+    [resolveStorageUid]
+  );
+
+  const persistViewStateSync = useCallback(
+    (nextView: ViewState, uidOverride?: string | null) => {
+      try {
+        const targetUid = resolveStorageUid(uidOverride);
+        const key = targetUid ? uidViewStateKey(targetUid) : GUEST_VIEW_STATE_STORAGE_KEY;
+        localStorage.setItem(key, JSON.stringify(nextView));
+      } catch {
+        // ignore quota errors
+      }
+    },
+    [resolveStorageUid]
+  );
 
   const persistActiveScenarioSync = useCallback(
     (meta: ActiveScenarioMeta, uidOverride?: string | null) => {
       try {
-        const targetUid = uidOverride !== undefined ? uidOverride : userRef.current?.uid ?? null;
+        const targetUid = resolveStorageUid(uidOverride);
         const key = targetUid ? uidActiveScenarioKey(targetUid) : GUEST_ACTIVE_SCENARIO_KEY;
         localStorage.setItem(key, JSON.stringify(meta));
       } catch {
         // ignore quota errors
       }
     },
-    []
+    [resolveStorageUid]
   );
 
   // Synchronous localStorage-backed state setter so even a refresh 50ms later never loses edits
@@ -680,27 +700,39 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
     }
   }, []);
 
-  // Backup persistence effects
+  // Backup persistence effects (strictly guarded against authLoading, account transitions, and pre-hydration renders)
   useEffect(() => {
-    persistStateSync(state, user?.uid ?? null);
-  }, [state, user?.uid, persistStateSync]);
+    const currentUid = user?.uid ?? null;
+    if (authLoading || prevUidRef.current !== currentUid) return;
+    if (currentUid && db && hydratedUidRef.current !== currentUid) return;
+    persistStateSync(state, currentUid);
+  }, [state, user?.uid, authLoading, persistStateSync]);
 
   useEffect(() => {
-    persistViewStateSync(viewState, user?.uid ?? null);
-  }, [viewState, user?.uid, persistViewStateSync]);
+    const currentUid = user?.uid ?? null;
+    if (authLoading || prevUidRef.current !== currentUid) return;
+    if (currentUid && db && hydratedUidRef.current !== currentUid) return;
+    persistViewStateSync(viewState, currentUid);
+  }, [viewState, user?.uid, authLoading, persistViewStateSync]);
 
   useEffect(() => {
+    const currentUid = user?.uid ?? null;
+    if (authLoading || prevUidRef.current !== currentUid) return;
+    if (currentUid && db && hydratedUidRef.current !== currentUid) return;
     try {
-      const key = user ? uidScenariosKey(user.uid) : GUEST_SCENARIOS_STORAGE_KEY;
+      const key = currentUid ? uidScenariosKey(currentUid) : GUEST_SCENARIOS_STORAGE_KEY;
       localStorage.setItem(key, JSON.stringify(scenarios));
     } catch {
       // ignore
     }
-  }, [scenarios, user?.uid]);
+  }, [scenarios, user?.uid, authLoading]);
 
   useEffect(() => {
-    persistActiveScenarioSync(activeScenario, user?.uid ?? null);
-  }, [activeScenario, user?.uid, persistActiveScenarioSync]);
+    const currentUid = user?.uid ?? null;
+    if (authLoading || prevUidRef.current !== currentUid) return;
+    if (currentUid && db && hydratedUidRef.current !== currentUid) return;
+    persistActiveScenarioSync(activeScenario, currentUid);
+  }, [activeScenario, user?.uid, authLoading, persistActiveScenarioSync]);
 
   // Immediate flush helper for pagehide / visibilitychange / sign-out / reset
   const flushPendingCloudSave = useCallback(async () => {
@@ -740,6 +772,15 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
       });
       if (hydratedUidRef.current === uid) {
         lastSyncedFingerprintRef.current = fpToWrite;
+        const latestFp = makeFingerprint(
+          stateRef.current,
+          activeScenarioRef.current,
+          viewStateRef.current
+        );
+        if (latestFp === fpToWrite && debounceTimerRef.current !== null) {
+          window.clearTimeout(debounceTimerRef.current);
+          debounceTimerRef.current = null;
+        }
       }
       succeeded = true;
     } catch (err) {
@@ -888,15 +929,45 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
             const localState = readStateFromKey(uidStateKey(uid));
             const localView = readViewStateFromKey(uidViewStateKey(uid));
             const localActive = readActiveScenario(uidActiveScenarioKey(uid));
+            const localUidScenarios = readScenariosFromKey(uidScenariosKey(uid));
+            const { merged: mergedScenarios, localOnlyToUpload } = mergeLocalAndCloudScenarios(
+              localUidScenarios,
+              cloudScenarios,
+              mergeWithDefaults
+            );
             lastSyncedFingerprintRef.current = null;
             hydratedUidRef.current = uid;
             clientUpdatedAtRef.current = localUidTs;
             setStateInternal(localState);
             setViewStateInternal(localView);
             setActiveScenario(localActive);
-            setScenarios(cloudScenarios);
+            setScenarios(mergedScenarios);
             setSyncError(null);
-            finalizeWriteStatus(uid);
+            setSyncStatus('saving');
+            if (localOnlyToUpload.length > 0) {
+              let uploadSucceeded = false;
+              inFlightWritesRef.current += 1;
+              Promise.all(
+                localOnlyToUpload.map((s) => saveCloudScenario(firestore, uid, s, false))
+              )
+                .then(() => {
+                  uploadSucceeded = true;
+                })
+                .catch((err) => {
+                  console.error('Failed to upload unsynced local scenarios:', err);
+                  if (hydratedUidRef.current === uid) {
+                    const msg = mapFirestoreError(err);
+                    setSyncStatus('error');
+                    setSyncError(msg);
+                  }
+                })
+                .finally(() => {
+                  inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+                  if (uploadSucceeded) {
+                    finalizeWriteStatus(uid);
+                  }
+                });
+            }
             return;
           }
 
@@ -1020,7 +1091,12 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
     if (pendingLocalMigration) return;
 
     const currentFp = makeFingerprint(state, activeScenario, viewState);
-    if (currentFp === lastSyncedFingerprintRef.current) return;
+    if (currentFp === lastSyncedFingerprintRef.current) {
+      if (inFlightWritesRef.current === 0 && debounceTimerRef.current === null) {
+        setSyncStatus((prev) => (prev === 'saving' ? 'synced' : prev));
+      }
+      return;
+    }
 
     const firestore = db;
     const uid = user.uid;
@@ -1037,6 +1113,13 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
       const viewToSave = normalizeViewState(viewStateRef.current);
       const tsToSave = clientUpdatedAtRef.current || bumpClientUpdatedAt(uid);
       const savedFp = makeFingerprint(stateToSave, activeToSave, viewToSave);
+
+      if (savedFp === lastSyncedFingerprintRef.current) {
+        if (hydratedUidRef.current === uid && inFlightWritesRef.current === 0) {
+          setSyncStatus((prev) => (prev === 'saving' ? 'synced' : prev));
+        }
+        return;
+      }
 
       inFlightWritesRef.current += 1;
       saveCloudState(firestore, uid, stateToSave, activeToSave.name, {
@@ -1103,6 +1186,7 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
 
     const tsToSave = bumpClientUpdatedAt(uid);
     const fpToSave = makeFingerprint(stateToMigrate, activeToMigrate, viewToMigrate);
+    let succeeded = false;
     inFlightWritesRef.current += 1;
     setSyncStatus('saving');
     try {
@@ -1131,6 +1215,7 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
         }
         onNotifyRef.current?.('success', 'הנתונים המקומיים נשמרו בהצלחה בחשבון שלך');
       }
+      succeeded = true;
     } catch (err) {
       console.error('Failed to migrate local data to cloud:', err);
       guestMigrationSnapshotRef.current = snapshot;
@@ -1142,7 +1227,9 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
       }
     } finally {
       inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
-      finalizeWriteStatus(uid);
+      if (succeeded) {
+        finalizeWriteStatus(uid);
+      }
     }
   }, [finalizeWriteStatus, bumpClientUpdatedAt]);
 
@@ -1184,8 +1271,10 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
       const prevScenarios = scenariosRef.current;
       const prevActive = activeScenarioRef.current;
       const nextActive: ActiveScenarioMeta = { id, name: trimmed };
+      const nextScenarios = [newScenario, ...prevScenarios.filter((s) => s.id !== id)];
 
-      setScenarios((prev) => [newScenario, ...prev.filter((s) => s.id !== id)]);
+      scenariosRef.current = nextScenarios;
+      setScenarios(nextScenarios);
       activeScenarioRef.current = nextActive;
       setActiveScenario(nextActive);
       persistActiveScenarioSync(nextActive);
@@ -1206,10 +1295,12 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
       }
 
       const uid = activeUser.uid;
+      let succeeded = false;
       inFlightWritesRef.current += 1;
       setSyncStatus('saving');
       saveCloudScenario(db, uid, newScenario, isUpdate)
         .then(() => {
+          succeeded = true;
           onNotifyRef.current?.(
             'success',
             isUpdate ? `התרחיש "${trimmed}" עודכן בחשבון שלך` : `התרחיש "${trimmed}" נשמר בחשבון שלך`
@@ -1218,8 +1309,11 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
         .catch((err) => {
           console.error('Failed to save scenario to Firestore:', err);
           if (hydratedUidRef.current === uid) {
+            scenariosRef.current = prevScenarios;
+            activeScenarioRef.current = prevActive;
             setScenarios(prevScenarios);
             setActiveScenario(prevActive);
+            persistActiveScenarioSync(prevActive, uid);
             const msg = mapFirestoreError(err);
             setSyncStatus('error');
             setSyncError(msg);
@@ -1228,7 +1322,9 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
         })
         .finally(() => {
           inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
-          finalizeWriteStatus(uid);
+          if (succeeded) {
+            finalizeWriteStatus(uid);
+          }
         });
     },
     [finalizeWriteStatus, persistActiveScenarioSync, bumpClientUpdatedAt]
@@ -1249,7 +1345,9 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
     };
 
     const prevScenarios = scenariosRef.current;
-    setScenarios((prev) => [updatedScenario, ...prev.filter((s) => s.id !== found.id)]);
+    const nextScenarios = [updatedScenario, ...prevScenarios.filter((s) => s.id !== found.id)];
+    scenariosRef.current = nextScenarios;
+    setScenarios(nextScenarios);
     bumpClientUpdatedAt();
 
     const activeUser = userRef.current;
@@ -1264,15 +1362,18 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
     }
 
     const uid = activeUser.uid;
+    let succeeded = false;
     inFlightWritesRef.current += 1;
     setSyncStatus('saving');
     saveCloudScenario(db, uid, updatedScenario, true)
       .then(() => {
+        succeeded = true;
         onNotifyRef.current?.('success', `התרחיש "${found.name}" עודכן בחשבון שלך`);
       })
       .catch((err) => {
         console.error('Failed to update active scenario in Firestore:', err);
         if (hydratedUidRef.current === uid) {
+          scenariosRef.current = prevScenarios;
           setScenarios(prevScenarios);
           const msg = mapFirestoreError(err);
           setSyncStatus('error');
@@ -1282,7 +1383,9 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
       })
       .finally(() => {
         inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
-        finalizeWriteStatus(uid);
+        if (succeeded) {
+          finalizeWriteStatus(uid);
+        }
       });
   }, [finalizeWriteStatus, bumpClientUpdatedAt]);
 
@@ -1321,10 +1424,18 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
       const target = scenariosRef.current.find((s) => s.id === id);
       if (!target) return;
 
+      const activeUser = userRef.current;
+      if (activeUser && db && hydratedUidRef.current !== activeUser.uid) {
+        onNotifyRef.current?.('error', 'החיבור לענן טרם הושלם — לא ניתן למחוק מהענן כרגע');
+        return;
+      }
+
       const prevScenarios = scenariosRef.current;
       const prevActive = activeScenarioRef.current;
+      const nextScenarios = prevScenarios.filter((s) => s.id !== id);
 
-      setScenarios((prev) => prev.filter((s) => s.id !== id));
+      scenariosRef.current = nextScenarios;
+      setScenarios(nextScenarios);
       if (target.id === activeScenarioRef.current.id || target.name === activeScenarioRef.current.name) {
         const cleared: ActiveScenarioMeta = { id: null, name: null };
         activeScenarioRef.current = cleared;
@@ -1333,31 +1444,28 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
         bumpClientUpdatedAt();
       }
 
-      const activeUser = userRef.current;
       if (!activeUser || !db) {
         onNotifyRef.current?.('success', 'התרחיש נמחק');
         return;
       }
 
-      if (hydratedUidRef.current !== activeUser.uid) {
-        onNotifyRef.current?.('error', 'החיבור לענן טרם הושלם — לא ניתן למחוק מהענן כרגע');
-        setScenarios(prevScenarios);
-        setActiveScenario(prevActive);
-        return;
-      }
-
       const uid = activeUser.uid;
+      let succeeded = false;
       inFlightWritesRef.current += 1;
       setSyncStatus('saving');
       deleteCloudScenario(db, uid, id)
         .then(() => {
+          succeeded = true;
           onNotifyRef.current?.('success', 'התרחיש נמחק');
         })
         .catch((err) => {
           console.error('Failed to delete scenario from Firestore:', err);
           if (hydratedUidRef.current === uid) {
+            scenariosRef.current = prevScenarios;
+            activeScenarioRef.current = prevActive;
             setScenarios(prevScenarios);
             setActiveScenario(prevActive);
+            persistActiveScenarioSync(prevActive, uid);
             const msg = mapFirestoreError(err);
             setSyncStatus('error');
             setSyncError(msg);
@@ -1366,7 +1474,9 @@ export function useSimulatorStorage(options?: UseSimulatorStorageOptions) {
         })
         .finally(() => {
           inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
-          finalizeWriteStatus(uid);
+          if (succeeded) {
+            finalizeWriteStatus(uid);
+          }
         });
     },
     [finalizeWriteStatus, persistActiveScenarioSync, bumpClientUpdatedAt]

@@ -15,6 +15,9 @@ interface NetProfitDisclaimerProps {
   lines: DeductionReceiptLine[];
   confirmationText: string;
   testId?: string;
+  topContent?: React.ReactNode;
+  receiptTitle?: string;
+  expandLabel?: string;
 }
 
 /**
@@ -26,6 +29,9 @@ export const NetProfitDisclaimer: React.FC<NetProfitDisclaimerProps> = ({
   lines,
   confirmationText,
   testId,
+  topContent,
+  receiptTitle,
+  expandLabel = 'צפה בפירוט ההוצאות שנוכו',
 }) => {
   const [expanded, setExpanded] = useState(false);
 
@@ -63,7 +69,7 @@ export const NetProfitDisclaimer: React.FC<NetProfitDisclaimerProps> = ({
           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/95 hover:bg-white hover:border-emerald-300 text-emerald-800 border border-emerald-200/80 shadow-2xs cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 transition-all shrink-0"
         >
           <Receipt className="w-3.5 h-3.5 text-emerald-600" />
-          <span>{expanded ? 'הסתר פירוט' : 'צפה בפירוט ההוצאות שנוכו'}</span>
+          <span>{expanded ? 'הסתר פירוט' : expandLabel}</span>
           <ChevronDown
             className={`w-3.5 h-3.5 text-emerald-600 transition-transform duration-200 ease-out ${
               expanded ? 'rotate-180' : ''
@@ -79,8 +85,14 @@ export const NetProfitDisclaimer: React.FC<NetProfitDisclaimerProps> = ({
       >
         <div className="overflow-hidden min-h-0">
           {expanded && (
-            <div className="pt-2.5 mt-1 border-t border-emerald-200/70 space-y-1.5 tabular-nums">
+            <div className="pt-2.5 mt-1 border-t border-emerald-200/70 space-y-2.5 tabular-nums">
+              {topContent}
               <div className="bg-white/95 rounded-lg border border-emerald-100 p-3 space-y-1.5">
+                {receiptTitle && (
+                  <div className="text-[11px] font-bold text-slate-700 pb-1.5 mb-1 border-b border-slate-100">
+                    {receiptTitle}
+                  </div>
+                )}
                 {lines.map((line, idx) => (
                   <div
                     key={`${line.label}-${idx}`}

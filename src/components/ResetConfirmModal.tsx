@@ -21,6 +21,8 @@ export const ResetConfirmModal: React.FC<ResetConfirmModalProps> = ({
 }) => {
   const noButtonRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -39,7 +41,7 @@ export const ResetConfirmModal: React.FC<ResetConfirmModalProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onCancel();
+        onCancelRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -50,7 +52,7 @@ export const ResetConfirmModal: React.FC<ResetConfirmModalProps> = ({
       document.body.style.overflow = prevOverflow;
       previousFocusRef.current?.focus();
     };
-  }, [isOpen, onCancel]);
+  }, [isOpen]);
 
   if (!isOpen || typeof document === 'undefined') return null;
 

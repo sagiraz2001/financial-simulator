@@ -45,7 +45,7 @@ export function calculateAnnualizedIRR(monthlyCashFlows: number[]): number {
   };
 
   const lowSteps = [-0.075, -0.25, -0.6, -0.95, -0.99];
-  const highSteps = [0.15, 0.5, 1.5, 5.0];
+  const highSteps = [0.15, 0.5, 1.5, 5.0, 15.0, 50.0, 200.0, 1000.0];
 
   let low = lowSteps[0];
   let high = highSteps[0];

@@ -789,5 +789,80 @@ describe('Firebase Safe Initialization, Migration, Sanitization & SSOT Hydration
     expect(localOnlyToUpload).toHaveLength(1);
     expect(merged[0].comparisonChartMode).toBe('paper');
   });
+
+  it('round-trips gapFundingMode: mortgage cleanly through Firestore state/scenarios and preserves legacy/invalid fallbacks', async () => {
+    const fakeDb = {} as Firestore;
+    const uid = 'uid_mortgage_roundtrip';
+    mockSetDoc.mockResolvedValue(undefined);
+
+    const mortgageState: SimulatorState = {
+      ...DEFAULT_SIMULATOR_STATE,
+      realEstate: {
+        ...DEFAULT_SIMULATOR_STATE.realEstate,
+        gapFundingMode: 'mortgage',
+      },
+    };
+    const sanitized = sanitizeForFirestore(mortgageState);
+    assertNoUndefinedOrNonFinite(sanitized);
+    const hydrated = mergeWithDefaults(sanitized);
+    expect(hydrated.realEstate.gapFundingMode).toBe('mortgage');
+
+    // Full mocked Firestore state round-trip
+    await saveCloudState(fakeDb, uid, mortgageState, 'תרחיש תוספת למשכנתא', {
+      activeScenarioId: 'scn_mtg',
+      clientUpdatedAt: 1798000005555,
+    });
+    const [, savedStatePayload] = mockSetDoc.mock.calls[mockSetDoc.mock.calls.length - 1];
+    assertNoUndefinedOrNonFinite(savedStatePayload);
+    mockGetDoc.mockResolvedValueOnce({
+      exists: () => true,
+      data: () => savedStatePayload,
+    });
+    const cloudLoadedState = await loadCloudState(fakeDb, uid, mergeWithDefaults);
+    expect(cloudLoadedState.exists).toBe(true);
+    expect(cloudLoadedState.state?.realEstate.gapFundingMode).toBe('mortgage');
+
+    // Full mocked Firestore scenario round-trip
+    await saveCloudScenario(
+      fakeDb,
+      uid,
+      {
+        id: 'scn_mtg',
+        name: 'תרחיש תוספת למשכנתא',
+        savedAt: '2026-12-26T12:00:00.000Z',
+        state: mortgageState,
+        comparisonChartMode: 'realized',
+      },
+      false
+    );
+    const [, savedScnPayload] = mockSetDoc.mock.calls[mockSetDoc.mock.calls.length - 1];
+    assertNoUndefinedOrNonFinite(savedScnPayload);
+    mockGetDocs.mockResolvedValueOnce({
+      forEach: (cb: (docSnap: { id: string; data: () => unknown }) => void) => {
+        cb({ id: 'scn_mtg', data: () => savedScnPayload });
+      },
+    });
+    const cloudLoadedScenarios = await loadCloudScenarios(fakeDb, uid, mergeWithDefaults);
+    expect(cloudLoadedScenarios).toHaveLength(1);
+    expect(cloudLoadedScenarios[0].state.realEstate.gapFundingMode).toBe('mortgage');
+
+    // Legacy document missing gapFundingMode falls back cleanly to 'family'
+    const legacy = {
+      ...DEFAULT_SIMULATOR_STATE,
+      realEstate: { ...DEFAULT_SIMULATOR_STATE.realEstate },
+    } as Record<string, unknown>;
+    delete (legacy.realEstate as Record<string, unknown>).gapFundingMode;
+    expect(mergeWithDefaults(legacy).realEstate.gapFundingMode).toBe('family');
+
+    // Invalid/corrupted gapFundingMode falls back cleanly to 'family'
+    const corruptedMode = {
+      ...DEFAULT_SIMULATOR_STATE,
+      realEstate: {
+        ...DEFAULT_SIMULATOR_STATE.realEstate,
+        gapFundingMode: 'invalid_mode' as unknown as 'family',
+      },
+    };
+    expect(mergeWithDefaults(corruptedMode).realEstate.gapFundingMode).toBe('family');
+  });
 });
 

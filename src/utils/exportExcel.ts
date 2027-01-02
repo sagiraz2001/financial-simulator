@@ -12,6 +12,7 @@ import {
   formatDateHebrew,
   formatDateISO,
   formatHebrewMonthYear,
+  formatPercent,
 } from './formatters';
 
 const CURRENCY_FMT = '#,##0" ₪"';
@@ -188,17 +189,21 @@ export function buildSimulationWorkbook(
       ? 'אין פער מזומן ב-45 יום'
       : reSummary.gapFundingMode === 'family'
         ? `פער ${Math.round(reSummary.upfrontEquityGap).toLocaleString('he-IL')} ₪ — עזרה משפחתית (0% במכירה)`
-        : `פער ${Math.round(reSummary.upfrontEquityGap).toLocaleString('he-IL')} ₪ — הלוואה משלימה (+${Math.round(reSummary.gapLoanMonthlyPayment).toLocaleString('he-IL')} ₪/ח׳)`;
+        : reSummary.gapFundingMode === 'mortgage'
+          ? reSummary.uncoveredGap > 0.5
+            ? `פער ${Math.round(reSummary.upfrontEquityGap).toLocaleString('he-IL')} ₪ — תוספת למשכנתא ${Math.round(reSummary.mortgageGapAdded).toLocaleString('he-IL')} ₪ (מגבלת בנק ישראל, נותר ${Math.round(reSummary.uncoveredGap).toLocaleString('he-IL')} ₪ להשלמה עצמית)`
+            : `פער ${Math.round(reSummary.upfrontEquityGap).toLocaleString('he-IL')} ₪ — תוספת למשכנתא בפעימה 2 (${Math.round(reSummary.mortgageGapAdded).toLocaleString('he-IL')} ₪)`
+          : `פער ${Math.round(reSummary.upfrontEquityGap).toLocaleString('he-IL')} ₪ — הלוואה משלימה (+${Math.round(reSummary.gapLoanMonthlyPayment).toLocaleString('he-IL')} ₪/ח׳)`;
 
   const safetyDesc =
     reSummary.safetyMarginPercent < 0
       ? 'הדירה כבר מתחת למחיר האיזון'
       : reSummary.breakEvenSalePrice <= 0
         ? 'רווחי גם במחיר מכירה 0 ₪'
-        : `סופג עד ${Math.min(100, reSummary.safetyMarginPercent).toFixed(1)}%- ירידה`;
+        : `סופג עד ${formatPercent(-Math.min(100, reSummary.safetyMarginPercent))} ירידה`;
   const flipDesc =
     flipDropSSOT > 0
-      ? ` (היפוך ב-${flipDropSSOT.toFixed(1)}%-) `
+      ? ` (היפוך ב-${formatPercent(-Math.min(100, flipDropSSOT))})`
       : ' (שוק ההון מוביל)';
 
   const kpiRows: [string, number | string, number | string, string, string?][] = [
@@ -210,7 +215,7 @@ export function buildSimulationWorkbook(
       CURRENCY_FMT,
     ],
     [
-      'שווי נטו / מזומן ביד ביציאה',
+      'תכלס מזומן נטו ביד בסוף התקופה (אחרי מס/משכנתא)',
       Math.round(defl(comparison.realEstateExitValue)),
       Math.round(defl(comparison.capitalMarketExitValue, cmYears)),
       'לאחר סילוק משכנתא, גישור, ד"נ ומיסים',
@@ -334,21 +339,22 @@ export function buildSimulationWorkbook(
   );
 
   ws2.addRow([]);
-  const hAcc = ws2.addRow(['סיכום מאזן העסקה (ללא ספירה כפולה)', 'סכום / ערך']);
+  const hAcc = ws2.addRow(['סיכום מאזן העסקה (ללא ספירה כפולה — נומינלי)', 'סכום / ערך']);
   styleHeaderRow(hAcc);
 
   const d = reSummary.deductions;
+  const negRound = (v: number): number => -Math.round(v) || 0;
   const accRows: [string, number, string][] = [
     ['מחיר מכירה צפוי', Math.round(reSummary.expectedSalePrice), CURRENCY_FMT],
-    ['יתרת משכנתא לסילוק במכירה', -Math.round(reSummary.remainingBalanceAtExit), CURRENCY_FMT],
-    ['יתרת גישור 45 יום לסילוק במכירה', -Math.round(reSummary.remainingGapDebtAtExit), CURRENCY_FMT],
-    ['עלויות מכירה ומס שבח', -Math.round(d.sellingCosts + d.capitalGainsTax), CURRENCY_FMT],
+    ['יתרת משכנתא לסילוק במכירה', negRound(reSummary.remainingBalanceAtExit), CURRENCY_FMT],
+    ['יתרת גישור 45 יום לסילוק במכירה', negRound(reSummary.remainingGapDebtAtExit), CURRENCY_FMT],
+    ['עלויות מכירה ומס שבח', negRound(d.sellingCosts + d.capitalGainsTax), CURRENCY_FMT],
     ['מזומן נקי ביד במכירה', Math.round(reSummary.cashFromSale), CURRENCY_FMT],
-    ['הון עצמי ששולם (כולל עלויות חתימה 45 יום)', -Math.round(reSummary.equityUsedUpfront), CURRENCY_FMT],
-    ['נלוות מסירה והמשך (מדד, תשתיות, בדק בית, אבזור)', -Math.round(reSummary.laterAncillaryCosts), CURRENCY_FMT],
-    ['תשלומי משכנתא וביטוח בבנייה', -Math.round(reSummary.totalConstructionMortgagePaid + reSummary.totalConstructionInsurance), CURRENCY_FMT],
-    ['תשלומי הלוואת גישור (אם נבחרה)', -Math.round(reSummary.totalGapLoanPaymentsMade), CURRENCY_FMT],
-    ['פער שכירות מצטבר (אחרי בלת"מ ומס שכירות)', Math.round(reSummary.totalRentalNetGap), CURRENCY_FMT],
+    ['הון עצמי ששולם (כולל עלויות חתימה 45 יום)', negRound(reSummary.equityUsedUpfront), CURRENCY_FMT],
+    ['נלוות מסירה והמשך (מדד, תשתיות, בדק בית, אבזור)', negRound(reSummary.laterAncillaryCosts), CURRENCY_FMT],
+    ['תשלומי משכנתא וביטוח בבנייה', negRound(reSummary.totalConstructionMortgagePaid + reSummary.totalConstructionInsurance), CURRENCY_FMT],
+    ['תשלומי הלוואת גישור (אם נבחרה)', negRound(reSummary.totalGapLoanPaymentsMade), CURRENCY_FMT],
+    ['פער שכירות מצטבר (אחרי בלת"מ ומס שכירות)', Math.round(reSummary.totalRentalNetGap) || 0, CURRENCY_FMT],
     ['רווח נקי סופי (נומינלי — אחרי כל ההוצאות והמיסים)', Math.round(reSummary.netProfit), CURRENCY_FMT],
     ['רווח נקי סופי (בכוח קנייה 2026 — ריאלי)', Math.round(reSummary.netProfitReal), CURRENCY_FMT],
     ['פירוט נלוות: מס רכישה (2026)', Math.round(d.purchaseTax), CURRENCY_FMT],
@@ -358,7 +364,9 @@ export function buildSimulationWorkbook(
     ['פירוט נלוות: מדד תשומות הבנייה', Math.round(d.madadCost), CURRENCY_FMT],
     ['פירוט שוטף: מס הכנסה על שכירות (מצטבר)', Math.round(d.totalRentalIncomeTax), CURRENCY_FMT],
     ['מחיר איזון לרווח 0 ₪', Math.round(reSummary.breakEvenSalePrice), CURRENCY_FMT],
-    ['מרווח ביטחון (הצפת שכונה)', reSummary.safetyMarginPercent / 100, PERCENT_FMT],
+    ['מרווח ביטחון (עד מחיר האיזון)', Math.min(100, reSummary.safetyMarginPercent) / 100, PERCENT_FMT],
+    ['תכלס מזומן נטו ביד בסוף התקופה (כולל עודף שכירות)', Math.round(reSummary.totalNetCashEnding), CURRENCY_FMT],
+    ['כסף נוסף מהכיס לאורך הדרך (הוצאות והשלמות נטו)', Math.round(reSummary.additionalCashOutOfPocket), CURRENCY_FMT],
   ];
 
   accRows.forEach((r, idx) => {
@@ -556,13 +564,13 @@ export function buildSimulationWorkbook(
   ws4.addRow([]);
   const hMat = ws4.addRow([
     'עליית ערך נדל"ן \\ תשואת שוק ההון',
-    ...comparison.stockReturnRates.map((r) => `${r}% לשנה`),
+    ...comparison.stockReturnRates.map((r) => `${formatPercent(r)} לשנה`),
   ]);
   styleHeaderRow(hMat);
 
   comparison.sensitivityMatrix.forEach((matRow, rIdx) => {
     const row = ws4.addRow([
-      `${comparison.appreciationRates[rIdx]}% עלייה שנתית`,
+      `${formatPercent(comparison.appreciationRates[rIdx])} עלייה שנתית`,
       ...matRow.map((c) => {
         const wKey = state.showRealValues ? c.winnerReal : c.winner;
         const diffCell = state.showRealValues ? c.differenceReal : c.difference;

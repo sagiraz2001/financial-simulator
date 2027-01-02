@@ -228,6 +228,13 @@ export const Header: React.FC<HeaderProps> = ({
           badgeClass: 'bg-rose-50 text-rose-700 border-rose-200/80',
           icon: <CloudOff className="w-3.5 h-3.5 text-rose-600 shrink-0" />,
         };
+      case 'local':
+        return {
+          label: 'שמור מקומית',
+          dotClass: 'bg-slate-400',
+          badgeClass: 'bg-slate-50 text-slate-600 border-slate-200/80',
+          icon: <Cloud className="w-3.5 h-3.5 text-slate-400 shrink-0" />,
+        };
       case 'synced':
       default:
         return {

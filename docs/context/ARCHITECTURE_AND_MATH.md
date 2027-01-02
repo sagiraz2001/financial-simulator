@@ -11,10 +11,10 @@
 ## Mandatory Financial Invariants (NEVER Break)
 1. **8-Milestone Ma'arava Schedule & Madad**: Milestones sum to `100%` (`7%` signing, `13%` +45d, `5×14%`, `10%` Sep 2029; handover `15.09.2029`). Madad is `0%` on first `20%`, `50%` on remaining `80%`, capped at handover date.
 2. **Zero Double-Counting & All-In Net Profit**:
-   - Upfront signing fees (Purchase Tax, Buyer's Lawyer `0.5%+18% VAT`, Contractor's Lawyer `6,200 ₪`, Advisor `7,000 ₪`, Bank/Appraisal `3,500 ₪`) are counted ONCE in the 45-day cash requirement (`total45DayCashNeeded`).
+   - Upfront signing fees (Purchase Tax, Buyer's Lawyer `0.5%+18% VAT`, Contractor's Lawyer `6,200 ₪`, Advisor `7,000 ₪`, Bank/Appraisal `3,500 ₪`) are counted ONCE in the 45-day cash requirement (`total45DayCashNeeded`). `gapFundingMode` supports `'family'`, `'loan'`, and `'mortgage'` (Bank of Israel Mehir Matara cap `min(90% contract, 75% marketValue, contract-100K)`; closing fees never mortgaged; `valuationYears` stays anchored to Milestone 3).
    - Later ancillary costs (Madad, Utilities `5,000 ₪`, Inspection `2,000 ₪`, Fit-Out `35,000 ₪`) are counted ONCE in `laterAncillaryCosts`.
-   - Funding parity: `equityUsedUpfront + upfrontEquityGap + totalMortgageDrawn + laterAncillaryCosts === contractPrice + effectiveAncillaryCosts`.
-   - Cash-flow Net Profit `===` Economic P&L (`(salePrice - contractPrice) + grossRent - totalAllExpensesAndTaxes`) within `±0.01 ₪`.
+   - Funding parity: `equityUsedUpfront + nonMortgageGap + totalMortgageDrawn + laterAncillaryCosts === contractPrice + effectiveAncillaryCosts`.
+   - Cash reconciliation (`totalNetCashEnding - equityUsedUpfront - additionalCashOutOfPocket === netProfit`, Nominal & Real 2026) and Economic P&L (`(salePrice - contractPrice) + grossRent - totalAllExpensesAndTaxes`) hold within `±0.01 ₪`.
 3. **Rental & Real Estate Taxes**: Optimal monthly rental tax above `5,654 ₪` (`min(10% flat, partial exemption @ 31%)`); `מס שבח` is `0 ₪` if exempt single home (`≥18m` post-key alert) else `25%` real tax above CPI-indexed purchase basis.
 4. **Effective Compounding & Capital Market Tax (`investmentEngine.ts`)**:
    - Monthly net factor: `(1 + R)^(1/12) * (1 - F)^(1/12)`. Cumulative management fee drag is computed against a `0%` fee baseline; optional trading fees apply to buys and exit sale.

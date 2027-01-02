@@ -221,7 +221,7 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
       winSide: null,
     },
     {
-      metric: `שווי נטו ביד ביציאה${showRealValues ? ' (ריאלי 2026)' : ''}`,
+      metric: `תכלס מזומן נטו ביד בסוף התקופה (אחרי מס/משכנתא)${showRealValues ? ' (ריאלי 2026)' : ''}`,
       re: formatILS(reExitDisp),
       cm: formatILS(cmExitDisp),
       winSide: reExitDisp > cmExitDisp ? 're' : cmExitDisp > reExitDisp ? 'cm' : null,
@@ -268,7 +268,10 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
     reSummary.minDisposableCashFlow,
     reSummary.minDisposableMonth / 12
   );
-  const gapCardIsHighRisk = reSummary.gapFundingMode === 'loan' && reSummary.dtiPercent > 38;
+  const gapCardIsHighRisk =
+    (reSummary.gapFundingMode === 'loan' && reSummary.dtiPercent > 38) ||
+    (reSummary.gapFundingMode === 'mortgage' &&
+      (reSummary.dtiPercent > 38 || reSummary.uncoveredGap > 0.5));
 
   return (
     <div className="max-w-5xl mx-auto space-y-5">
@@ -380,7 +383,11 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                       ? 'אין פער מזומן ב-45 היום הראשונים'
                       : reSummary.gapFundingMode === 'family'
                         ? `פער של ${formatILS(reSummary.upfrontEquityGap)} ב-45 יום — מכוסה ע"י עזרה משפחתית (0% ריבית)`
-                        : `פער של ${formatILS(reSummary.upfrontEquityGap)} ב-45 יום — הלוואה משלימה (+${formatILS(reSummary.gapLoanMonthlyPayment)}/ח׳, DTI ${formatPercent(reSummary.dtiPercent)})`}
+                        : reSummary.gapFundingMode === 'mortgage'
+                          ? reSummary.uncoveredGap > 0.5
+                            ? `פער של ${formatILS(reSummary.upfrontEquityGap)} ב-45 יום — תוספת למשכנתא ${formatILS(reSummary.mortgageGapAdded)} (מגבלת בנק ישראל: נותר פער של ${formatILS(reSummary.uncoveredGap)} להשלמה עצמית, DTI ${formatPercent(reSummary.dtiPercent)})`
+                            : `פער של ${formatILS(reSummary.upfrontEquityGap)} ב-45 יום — תוספת למשכנתא בפעימה 2 (ללא חוב גישור במכירה, DTI ${formatPercent(reSummary.dtiPercent)})`
+                          : `פער של ${formatILS(reSummary.upfrontEquityGap)} ב-45 יום — הלוואה משלימה (+${formatILS(reSummary.gapLoanMonthlyPayment)}/ח׳, DTI ${formatPercent(reSummary.dtiPercent)})`}
                   </div>
                 </div>
               </div>
@@ -423,7 +430,9 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                     {flipDrop > 0 ? (
                       <>
                         הדירה במערבא סופגת עד{' '}
-                        <strong className="text-emerald-700">{formatPercent(-flipDrop)}</strong>{' '}
+                        <strong className="text-emerald-700">
+                          {formatPercent(-Math.min(100, flipDrop))}
+                        </strong>{' '}
                         ירידה במחיר המכירה לפני שההכרעה מתהפכת (<strong>{breakEvenPhrase}</strong>).
                       </>
                     ) : (
@@ -647,8 +656,11 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                     </strong>
                     {chartProfitMode === 'realized' && (
                       <span className="text-[10px] text-slate-500 mr-1">
-                        (הוצ׳ −{formatCompactILS(inspected.cumExpensesDisplay)}
-                        {inspected.cumNetRentDisplay > 0 ? ` · שכ׳ +${formatCompactILS(inspected.cumNetRentDisplay)}` : ''})
+                        (הוצ׳ {formatCompactILS(-Math.abs(inspected.cumExpensesDisplay))}
+                        {inspected.cumNetRentDisplay > 0
+                          ? ` · שכ׳ ${formatCompactILS(inspected.cumNetRentDisplay, true)}`
+                          : ''}
+                        )
                       </span>
                     )}
                   </span>
@@ -780,12 +792,15 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                         {chartProfitMode === 'realized' && (
                           <div className="text-[10px] text-slate-500 pr-3 leading-tight space-y-0.5">
                             <div>
-                              הוצאות: <span className="text-rose-700 font-semibold">−{formatILS(d.cumExpensesDisplay)}</span>
+                              הוצאות:{' '}
+                              <span className="text-rose-700 font-semibold">
+                                {formatILS(-Math.abs(d.cumExpensesDisplay))}
+                              </span>
                               {d.cumNetRentDisplay > 0 && (
                                 <>
                                   {' · '}שכ׳:{' '}
                                   <span className="text-emerald-700 font-semibold">
-                                    +{formatILS(d.cumNetRentDisplay)}
+                                    {formatILS(d.cumNetRentDisplay, true)}
                                   </span>
                                 </>
                               )}
@@ -1042,7 +1057,7 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                                 : 'text-emerald-800 bg-emerald-50/50'
                           }`}
                         >
-                          {sr}% לשנה
+                          {formatPercent(sr)} לשנה
                         </th>
                       );
                     })}
@@ -1062,7 +1077,7 @@ export const ComparisonTab: React.FC<ComparisonTabProps> = ({
                                 : 'text-indigo-800 bg-indigo-50/40'
                           }`}
                         >
-                          {comparison.appreciationRates[rIdx]}% עלייה
+                          {formatPercent(comparison.appreciationRates[rIdx])} עלייה
                         </td>
                         {row.map((cell, cIdx) => {
                           const diffVal = showRealValues ? cell.differenceReal : cell.difference;

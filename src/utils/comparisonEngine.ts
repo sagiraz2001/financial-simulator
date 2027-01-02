@@ -124,10 +124,12 @@ function computeExactFlipSalePriceDropPercent(
 
   let flipPrice = baseFlipPrice;
   if (isAutoTaxable) {
+    const valuationYears =
+      reSummary.valuationConstructionYears + reSummary.effectiveRentalMonths / 12;
     const nominalPurchaseBasis = reInputs.contractPrice + reSummary.effectiveAncillaryCosts;
     const indexedPurchaseBasis =
       nominalPurchaseBasis *
-      Math.pow(1 + Math.max(0, annualInflation) / 100, reSummary.totalYears);
+      Math.pow(1 + Math.max(0, annualInflation) / 100, valuationYears);
     const effectiveBasis = Math.max(nominalPurchaseBasis, indexedPurchaseBasis) + sellingCosts;
     if (baseFlipPrice > effectiveBasis) {
       flipPrice = (baseFlipPrice - 0.25 * effectiveBasis) / 0.75;
@@ -157,10 +159,16 @@ function computeInterimRealEstateProfits(
     cumulativeGapPaid += row.gapLoanPayment;
     cumulativeNetRent += row.effectiveRent;
 
-    const elapsedYears = row.month / 12;
+    const elapsedValuationYears =
+      row.month <= reSummary.effectiveConstructionMonths
+        ? reSummary.effectiveConstructionMonths > 0
+          ? (row.month / reSummary.effectiveConstructionMonths) * reSummary.valuationConstructionYears
+          : 0
+        : reSummary.valuationConstructionYears +
+          (row.month - reSummary.effectiveConstructionMonths) / 12;
     const currentMarketValue =
       reInputs.marketValue *
-      Math.pow(1 + impliedRate, elapsedYears) *
+      Math.pow(1 + impliedRate, elapsedValuationYears) *
       (reInputs.salePriceMode === 'appreciation' ? 1 - waveDiscount / 100 : 1);
 
     let tax = 0;
@@ -168,7 +176,7 @@ function computeInterimRealEstateProfits(
       tax = Math.max(0, reInputs.capitalGainsTaxManual ?? 0);
     } else if (!reInputs.capitalGainsTaxExempt) {
       const indexedBasis =
-        nominalPurchaseBasis * Math.pow(1 + Math.max(0, annualInflation) / 100, elapsedYears);
+        nominalPurchaseBasis * Math.pow(1 + Math.max(0, annualInflation) / 100, elapsedValuationYears);
       const effBasis = Math.max(nominalPurchaseBasis, indexedBasis) + sellingCosts;
       tax = Math.max(0, currentMarketValue - effBasis) * 0.25;
     }
@@ -300,7 +308,10 @@ function computeRealizedRealEstateTimeline(
   }
 
   const troughIdx = Math.max(0, Math.min(points.length - 1, handoverMonth - 1));
-  const troughAtHandoverNominal = points[troughIdx]?.realizedNominal ?? 0;
+  const troughPt = points[troughIdx];
+  const troughAtHandoverNominal = troughPt
+    ? troughPt.cumNetRentNominal - troughPt.cumExpensesNominal
+    : 0;
 
   return {
     points,
@@ -426,8 +437,8 @@ export function calculateComparison(
     const mirrorTradingFeeDrag =
       tradingFeePercent > 0 ? Math.max(0, mirrorTotalFeeDrag - mirrorMgmtDrag) : 0;
 
-    capitalMarketOutOfPocket = mirrorResult.totalDeposited;
-    capitalMarketExitValue = mirrorResult.netFinalBalanceNominal;
+    capitalMarketOutOfPocket = mirrorResult.totalContributions;
+    capitalMarketExitValue = mirrorResult.netFinalBalanceNominal + mirrorResult.totalWithdrawals;
     capitalMarketNetProfit = mirrorResult.netProfitNominal;
     capitalMarketNetProfitReal = mirrorResult.netProfitReal;
     capitalMarketTax = mirrorResult.estimatedTaxAtExit;
@@ -689,9 +700,9 @@ export function calculateComparison(
     breakEvenStockReturnReal,
     flipSalePriceDropPercent,
     flipSalePriceDropPercentReal,
-    realEstateOutOfPocket: reSummary.totalOutOfPocket,
+    realEstateOutOfPocket: reSummary.totalGrossCashOutOfPocket,
     capitalMarketOutOfPocket,
-    realEstateExitValue: reSummary.cashFromSale,
+    realEstateExitValue: reSummary.totalNetCashEnding,
     capitalMarketExitValue,
     realEstateIrr: reSummary.annualizedIrrPercent,
     capitalMarketIrr,

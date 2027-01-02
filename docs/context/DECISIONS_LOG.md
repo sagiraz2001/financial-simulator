@@ -13,3 +13,5 @@
 - **Real Estate Capital Gains Tax (`מס שבח`)**: Modeled as `25%` real tax above CPI-indexed purchase basis when non-exempt, matching Israeli Land Appreciation Tax law.
 - **LocalStorage v2 Migration**: `useSimulatorStorage.ts` uses `dira_simulator_state_v2` with automatic fallback/merge from v1 saved state and scenarios.
 - **Optional Firebase Auth & Firestore Sync**: Added Google Sign-In (popup with redirect fallback) + `1200ms`-debounced Firestore sync under `users/{uid}` while preserving 100% guest `localStorage` usability when unauthenticated or unconfigured.
+- **Day-45 Mortgage Gap (`gapFundingMode: 'mortgage'`)**: Added 3rd option rolling contractor shortfall into Milestone 2 drawdown under BOI Mehir Matara caps (`min(90% contract, 75% marketValue, contract-100K)`), keeping closing costs equity-first and valuation horizon anchored to Milestone 3.
+- **Cash-in-Hand Reconciliation**: Added canonical `totalNetCashEnding`, `additionalCashOutOfPocket`, and Today-vs-Sale-Day reconciliation ledger inside Tab 1's Net Profit drawer and aligned Tab 3/Excel/PDF exit cash rows.

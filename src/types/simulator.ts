@@ -17,7 +17,7 @@ export type GraceMode = 'none' | 'partial' | 'full';
 export type SalePriceMode = 'appreciation' | 'manual';
 export type TaxTrack = 'real25' | 'nominal15' | 'exempt';
 export type ScheduleMode = 'contract' | 'even';
-export type GapFundingMode = 'family' | 'loan';
+export type GapFundingMode = 'family' | 'loan' | 'mortgage';
 export type BuyerLawyerMode = 'percent' | 'fixed';
 export type HoldHorizonYears = 10 | 15 | 20 | 30;
 export type DepositStepTimingType = 'year' | 'month';
@@ -156,7 +156,7 @@ export interface RealEstateInputs {
   apartmentHasStorage: boolean; // default true
 
   // 45-Day Upfront Cash Gap Funding
-  gapFundingMode: GapFundingMode; // 'family' (default) | 'loan'
+  gapFundingMode: GapFundingMode; // 'family' (default) | 'loan' | 'mortgage'
   gapLoanInterestRate: number; // default 6.5%
   gapLoanTermYears: number; // default 5 years (60 months)
 
@@ -375,6 +375,11 @@ export interface RealEstateSummary {
   total45DayCashNeeded: number;
   upfront20PercentRequired: number;
   upfrontEquityGap: number;
+  maxLegalMortgage: number;
+  mortgageGapAdded: number;
+  uncoveredGap: number;
+  nonMortgageGap: number;
+  valuationConstructionYears: number;
   gapFundingMode: GapFundingMode;
   gapLoanMonthlyPayment: number;
   totalGapLoanPaymentsMade: number;
@@ -429,6 +434,13 @@ export interface RealEstateSummary {
   peakConstructionPayment: number;
   totalMortgageAndInsurancePaid: number;
   totalOutOfPocket: number;
+  cumPositiveRentalSurplus: number;
+  totalNetCashEnding: number;
+  totalNetCashEndingReal: number;
+  additionalCashOutOfPocket: number;
+  additionalCashOutOfPocketReal: number;
+  equityUsedUpfrontReal: number;
+  totalGrossCashOutOfPocket: number;
   netProfit: number; // Nominal true NET profit after EVERY expense & tax
   netProfitReal: number; // Deflated to 2026 purchasing power
   totalRoiPercent: number;
