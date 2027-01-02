@@ -397,6 +397,9 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
     ? summary.additionalCashOutOfPocketReal
     : summary.additionalCashOutOfPocket;
   const recNetProfit = displayNetProfit;
+  const recGrossCapitalGain = defl(summary.expectedSalePrice - inputs.contractPrice);
+  const recGrossRentalIncome = defl(summary.totalGrossRentBeforeVacancy);
+  const recTotalExpenses = defl(d.totalAllExpensesAndTaxes);
   const recRentalSurplus = showRealValues
     ? defl(summary.cumPositiveRentalSurplus)
     : summary.cumPositiveRentalSurplus;
@@ -501,13 +504,30 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
             {formatILS(recInitialEquity > 0.5 ? -recInitialEquity : 0, true)}
           </span>
         </div>
-        <div className="flex items-baseline justify-between gap-3 text-slate-700">
-          <span className="min-w-0">
-            פחות: כסף נוסף שהוצאתי מהכיס לאורך הדרך (הוצאות והשלמות חודשיות נטו אחרי שכירות)
-          </span>
-          <span className="shrink-0 font-semibold text-slate-800">
-            {formatILS(recAdditionalCash > 0.5 ? -recAdditionalCash : 0, true)}
-          </span>
+        <div className="space-y-0.5">
+          <div className="flex items-baseline justify-between gap-3 text-slate-700">
+            <span className="min-w-0">
+              פחות: כסף נוסף שהוצאתי מהכיס לאורך הדרך (הוצאות והשלמות חודשיות נטו אחרי שכירות)
+            </span>
+            <span className="shrink-0 font-semibold text-slate-800">
+              {formatILS(recAdditionalCash > 0.5 ? -recAdditionalCash : 0, true)}
+            </span>
+          </div>
+          <div
+            data-testid="tab1-additional-cash-subnote"
+            className="text-xs text-slate-500 leading-relaxed"
+          >
+            כולל תשלומי בנייה, מסירה והחזרי משכנתא
+            {recGrossRentalIncome > 0.5 && (
+              <>
+                , בניכוי{' '}
+                <span className="font-semibold text-emerald-700 whitespace-nowrap">
+                  {formatILS(recGrossRentalIncome, true)}
+                </span>{' '}
+                שכירות מהשוכרים
+              </>
+            )}
+          </div>
         </div>
         <div className="flex items-baseline justify-between gap-3 pt-2 mt-1 border-t border-slate-200 font-extrabold text-xs sm:text-sm">
           <span className="min-w-0 text-slate-900">= רווח נקי אמיתי (כסף חדש שהרווחתי)</span>
@@ -531,6 +551,34 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
       >
         {recTakeawayText}
       </div>
+    </div>
+  );
+
+  const reReceiptFooterNode = (
+    <div
+      data-testid="tab1-net-profit-formula"
+      className="mt-2 text-xs sm:text-sm bg-slate-50 border border-slate-200/80 rounded-lg px-3 py-2 text-slate-700 leading-relaxed tabular-nums"
+    >
+      <span className="font-semibold text-slate-800">איך זה מתחבר לרווח הנקי?</span>{' '}
+      <span className="whitespace-nowrap">
+        עליית ערך (<span className="font-semibold text-slate-900">{formatILS(recGrossCapitalGain, true)}</span>)
+      </span>
+      {' + '}
+      <span className="whitespace-nowrap">
+        שכירות (<span className="font-semibold text-emerald-700">{formatILS(recGrossRentalIncome, true)}</span>)
+      </span>
+      {' − '}
+      <span className="whitespace-nowrap">
+        הוצאות (<span className="font-semibold text-rose-700">{formatILS(recTotalExpenses)}</span>)
+      </span>
+      {' = '}
+      <strong
+        className={`whitespace-nowrap ${
+          recNetProfit >= -0.5 ? 'text-emerald-700' : 'text-rose-700'
+        }`}
+      >
+        {formatILS(recNetProfit, true)}
+      </strong>
     </div>
   );
 
@@ -2298,6 +2346,7 @@ export const RealEstateTab: React.FC<RealEstateTabProps> = ({
               summaryLine={`כולל ניכוי ${formatILS(defl(d.totalAncillaryCosts))} נלוות ורכישה (מס רכישה, עו"ד, מדד, אבזור), ${formatILS(defl(d.totalMortgageInterest + d.totalMortgageInsurance + d.totalGapLoanInterest))} ריביות וביטוחים ו-${formatILS(defl(d.sellingCosts + d.capitalGainsTax + d.totalRentalIncomeTax))} מכירה ומיסים.`}
               topContent={reCashReconciliationNode}
               receiptTitle="פירוט מלא: הוצאות, ריביות, מדד תשומות ומיסים שנוכו"
+              receiptFooter={reReceiptFooterNode}
               expandLabel="תכלס ביד ופירוט הוצאות"
               lines={reDeductionLines}
               confirmationText="כל הוצאות הרכישה, המדד, הריביות, הביטוחים, בלת״מ ומס שכירות, עלויות המכירה ומס השבח כבר נוכו מהרווח הנקי המוצג למעלה (אפס ספירה כפולה)."

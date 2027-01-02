@@ -17,6 +17,7 @@ interface NetProfitDisclaimerProps {
   testId?: string;
   topContent?: React.ReactNode;
   receiptTitle?: string;
+  receiptFooter?: React.ReactNode;
   expandLabel?: string;
 }
 
@@ -31,6 +32,7 @@ export const NetProfitDisclaimer: React.FC<NetProfitDisclaimerProps> = ({
   testId,
   topContent,
   receiptTitle,
+  receiptFooter,
   expandLabel = 'צפה בפירוט ההוצאות שנוכו',
 }) => {
   const [expanded, setExpanded] = useState(false);
@@ -127,6 +129,7 @@ export const NetProfitDisclaimer: React.FC<NetProfitDisclaimerProps> = ({
                     </span>
                   </div>
                 ))}
+                {receiptFooter}
               </div>
               <p className="text-[11px] text-emerald-800/90 font-medium leading-relaxed px-1">
                 {confirmationText}

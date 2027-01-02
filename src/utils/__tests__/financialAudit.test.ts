@@ -1353,13 +1353,41 @@ describe('4-Agent Financial Math, Tax & SSOT Audit Suite', () => {
                   r.totalNetCashEndingReal - r.equityUsedUpfrontReal - r.additionalCashOutOfPocketReal;
                 expect(Math.abs(reconReal - r.netProfitReal)).toBeLessThanOrEqual(1);
 
-                // 4. Economic P&L identity
+                // 4. Economic P&L identity (Nominal & Real 2026 closing formula bridge)
                 const econ =
                   r.expectedSalePrice -
                   inp.contractPrice +
                   r.totalGrossRentBeforeVacancy -
                   r.deductions.totalAllExpensesAndTaxes;
                 expect(Math.abs(r.netProfit - econ)).toBeLessThanOrEqual(1);
+
+                const grossCapitalGainDisplay = deflateToToday(
+                  r.expectedSalePrice - inp.contractPrice,
+                  r.totalYears,
+                  gs.annualInflation,
+                  showReal
+                );
+                const grossRentalIncomeDisplay = deflateToToday(
+                  r.totalGrossRentBeforeVacancy,
+                  r.totalYears,
+                  gs.annualInflation,
+                  showReal
+                );
+                const totalExpensesDisplay = deflateToToday(
+                  r.deductions.totalAllExpensesAndTaxes,
+                  r.totalYears,
+                  gs.annualInflation,
+                  showReal
+                );
+                const displayedNetProfit = showReal ? r.netProfitReal : r.netProfit;
+                expect(
+                  Math.abs(
+                    grossCapitalGainDisplay +
+                      grossRentalIncomeDisplay -
+                      totalExpensesDisplay -
+                      displayedNetProfit
+                  )
+                ).toBeLessThanOrEqual(1);
 
                 // 5. Principal conservation: sum(principalPaid) + remainingBalanceAtExit === totalMortgageDrawn
                 const sumPrincipal = r.rows.reduce((s, row) => s + row.principalPaid, 0);
